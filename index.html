@@ -1749,7 +1749,11 @@ function svBlankQ(type){
   return base;
 }
 const kstDate = ts => { if(!ts) return ''; const d = new Date(new Date(ts).getTime() + 9 * 3600e3); return d.toISOString().slice(0, 10); };
-const svStateOf = s => s.legacy ? ['이전 방식', ''] : s.open_now ? ['응답 받는 중', 'good'] : s.is_open && s.opens_at && new Date(s.opens_at) > new Date() ? ['시작 예정', ''] : s.is_open ? ['기간 종료', ''] : ['작성 중·닫힘', ''];
+// 상태: 작성 중(공개 전) / 공개 중 / 공개 예정 / 마감
+const svStateOf = s => s.legacy ? ['이전 방식', ''] : s.open_now ? ['공개 중', 'good'] : s.is_open && s.opens_at && new Date(s.opens_at) > new Date() ? ['공개 예정', ''] : s.is_open ? ['마감 (기간 종료)', ''] : s.published_at ? ['마감', ''] : ['작성 중', ''];
+// 응답이 제출된 버전의 문항 (없으면 지금 문항)
+const svQsFor = (c, vid) => (c.versions || []).find(v => v.id === vid)?.questions || c.questions;
+const svVerNo = (c, vid) => (c.versions || []).find(v => v.id === vid)?.version_no;
 function svAnswerText(q, v){
   if(v == null || v === '') return '';
   if(q.type === 'single'){
@@ -1803,10 +1807,10 @@ async function svDetailView(){
   else if(s.tab === 'links') body = await svLinksTab(c);
   else body = await svAnswersTab(c);
   const canEdit = st.user.role !== 'viewer';
-  return `<div class="head"><div><h1>${E(d.title || '새 설문')}</h1><p><span class="tag" ${sc === 'good' ? 'style="background:var(--good-soft);color:var(--good)"' : ''}>${sl}</span>
+  return `<div class="head"><div><h1>${E(d.title || '새 설문')}</h1><p><span class="tag" ${sc === 'good' ? 'style="background:var(--good-soft);color:var(--good)"' : ''}>${sl}</span>${c?.version_no ? ` <span class="tag" title="문항 버전">문항 v${c.version_no}</span>` : ''}
       ${c ? ` · 링크 ${fmtNum(c.links)}명 · 열어 봄 ${fmtNum(c.opened)}명 · 응답 ${fmtNum(c.responded)}명${c.links ? ` (${Math.round(c.responded / c.links * 100)}%)` : ''}` : ''}</p></div>
     <span class="toolbar">${c ? `<button class="btn ghost" type="button" data-act="sv-preview">미리보기</button>` : ''}
-      ${c && canEdit ? `<button class="btn ghost" type="button" data-act="sv-toggle">${c.is_open ? '응답 받기 끄기' : '응답 받기 켜기'}</button><button class="btn ghost" type="button" data-act="sv-copy">복사해서 새 설문</button>` : ''}
+      ${c && canEdit ? `<button class="btn ${c.is_open ? 'ghost' : ''}" type="button" data-act="sv-toggle">${c.is_open ? '마감하기' : c.published_at ? '다시 공개하기' : '공개하기'}</button><button class="btn ghost" type="button" data-act="sv-copy">복사해서 새 설문</button>` : ''}
       <button class="btn ghost" type="button" data-act="sv-list">목록으로</button></span></div>
   ${isNew ? '' : `<div class="tabs" role="tablist" style="display:flex;gap:6px;margin-bottom:12px">${tabs.map(([k, l]) => `<button type="button" class="btn ${s.tab === k ? '' : 'ghost'} sm" data-sv-tab="${k}">${l}</button>`).join('')}</div>`}
   ${body}`;
@@ -1839,7 +1843,9 @@ function svEditor(d, c){
     </div>`;
   };
   const addable = Object.keys(SV_MAPS).filter(m => !present.has(m));
-  return `<div class="panel"><div class="ph"><h2>기본 정보</h2>${locked ? '<small style="color:var(--warn)">응답이 들어온 설문입니다. 문구 수정·선택지 추가만 할 수 있어요.</small>' : ''}</div>
+  const vr = c?.version_responses || 0;
+  return `${vr ? `<div class="panel" style="background:var(--accent-soft);border-color:var(--accent);font-size:13px">지금 문항(v${c.version_no})으로 받은 응답이 <b>${fmtNum(vr)}건</b> 있어요. 문항을 바꿔 저장하면 <b>v${c.version_no + 1}</b>로 새로 저장되고, 이미 받은 응답은 v${c.version_no} 문항과 함께 그대로 남아요. 바뀐 문항은 이후 응답부터 적용돼요.</div>` : ''}
+  <div class="panel"><div class="ph"><h2>기본 정보</h2>${(c?.versions || []).length > 1 ? `<small>문항 버전 ${c.versions.map(v => `v${v.version_no}(응답 ${fmtNum(v.responses)})`).join(' · ')}</small>` : ''}</div>
     <div class="svgrid">
       <div class="f" style="grid-column:1/-1"><label for="sv-title">설문 제목</label><input class="input" id="sv-title" data-svf="title" value="${E(d.title || '')}" maxlength="120" placeholder="예: 2026년 12월 취업 현황 조사" ${dis}></div>
       <div class="f" style="grid-column:1/-1"><label for="sv-desc">첫 화면 안내 문구 (선택)</label><textarea class="textarea" id="sv-desc" rows="3" data-svf="description" placeholder="예: 3분 정도 걸립니다. 응답해 주시면 맞춤 서비스를 안내해 드립니다." ${dis}>${E(d.description || '')}</textarea></div>
@@ -1890,20 +1896,26 @@ async function svLinksTab(c){
 }
 
 async function svAnswersTab(c){
-  const s = st.sv; const r = await store.surveyAnswers(c.id, {q:s.aq || ''}, s.apage, 50); st.svAnsRows = r.rows;
+  const s = st.sv; const r = await store.surveyAnswers(c.id, {q:s.aq || '', version:s.aver || ''}, s.apage, 50); st.svAnsRows = r.rows;
+  const vers = c.versions || [];
   const qs = c.questions.filter(q => q.type !== 'consent').slice(0, 4);
+  const cell = (x, q) => { const vq = svQsFor(c, x.vid).find(y => y.id === q.id); return vq ? E(svAnswerText(vq, (x.a || {})[q.id]).slice(0, 40)) : '<span class="dim">없던 문항</span>'; };
   return `<div class="panel"><div class="ph"><h2>응답 ${fmtNum(r.total)}건</h2><span class="toolbar"><button class="btn ghost sm" type="button" data-act="sv-ans-xlsx" ${r.total ? '' : 'disabled'}>응답 엑셀 다운로드</button></span></div>
-    <form class="toolbar" id="svansf" role="search"><input class="input search" name="q" value="${E(s.aq || '')}" placeholder="이름 · 관리번호"><button class="btn ghost sm" type="submit">검색</button></form>
-    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>제출</th>${qs.map(q => `<th>${E(q.title.length > 14 ? q.title.slice(0, 14) + '…' : q.title)}</th>`).join('')}<th>DB 반영</th></tr></thead><tbody>
+    <form class="toolbar" id="svansf" role="search"><input class="input search" name="q" value="${E(s.aq || '')}" placeholder="이름 · 관리번호">
+      ${vers.length > 1 ? `<select class="select" name="ver" id="sv-aver" aria-label="문항 버전"><option value="">모든 버전</option>${vers.map(v => `<option value="${v.id}" ${String(s.aver) === String(v.id) ? 'selected' : ''}>v${v.version_no} 응답 (${fmtNum(v.responses)})</option>`).join('')}</select>` : ''}
+      <button class="btn ghost sm" type="submit">검색</button></form>
+    ${vers.length > 1 ? '<p class="dim" style="font-size:12px;margin:6px 0 0">각 응답은 제출 당시 버전의 문항으로 보여 줍니다. 아래 표의 열 제목은 지금 문항(최신 버전) 기준이에요.</p>' : ''}
+    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>제출</th>${vers.length > 1 ? '<th>버전</th>' : ''}${qs.map(q => `<th>${E(q.title.length > 14 ? q.title.slice(0, 14) + '…' : q.title)}</th>`).join('')}<th>DB 반영</th></tr></thead><tbody>
       ${r.rows.map((x, i) => `<tr data-sva="${i}"><td class="code">${E(x.code || '')}</td><td class="name">${E(x.name || '')}</td><td class="num">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` <span class="dim">(${x.version_no}번째)</span>` : ''}</td>
-        ${qs.map(q => `<td>${E(svAnswerText(q, (x.a || {})[q.id]).slice(0, 40))}</td>`).join('')}<td>${(x.applied_diff || []).length ? E(diffShort(x.applied_diff)) : '<span class="dim">변경 없음</span>'}</td></tr>`).join('')}</tbody></table></div>
+        ${vers.length > 1 ? `<td><span class="tag">v${x.vno || '?'}</span></td>` : ''}${qs.map(q => `<td>${cell(x, q)}</td>`).join('')}<td>${(x.applied_diff || []).length ? E(diffShort(x.applied_diff)) : '<span class="dim">변경 없음</span>'}</td></tr>`).join('')}</tbody></table></div>
       ${pager(r.total, s.apage, 50, 'data-sva-page', '건')}` : '<div class="empty">아직 응답이 없습니다.</div>'}</div>`;
 }
 function svAnswerModal(x){
-  const c = st.sv.cur;
-  modal(`<h3>${E(x.name || '')} 응답 <span class="dim" style="font-size:13px">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` · ${x.version_no}번째 제출` : ''}</span></h3>
+  const c = st.sv.cur; const qsv = svQsFor(c, x.vid), vno = svVerNo(c, x.vid);
+  modal(`<h3>${E(x.name || '')} 응답 <span class="dim" style="font-size:13px">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` · ${x.version_no}번째 제출` : ''}${vno ? ` · 문항 v${vno}` : ''}</span></h3>
+    ${vno && vno !== c.version_no ? `<p style="font-size:12.5px;margin:0;color:var(--sub)">이 응답은 v${vno} 문항으로 제출되어, 당시 문항 그대로 보여 줍니다. (지금 문항은 v${c.version_no})</p>` : ''}
     <dl style="display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:6px 14px;margin:0;font-size:13px;max-height:55vh;overflow:auto">
-    ${c.questions.map(q => `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
+    ${qsv.map(q => `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
     ${(x.applied_diff || []).length ? `<div style="font-size:12.5px"><b>참여자 DB에 반영된 항목</b><ul style="margin:4px 0 0;padding-left:18px">${x.applied_diff.map(d => `<li>${DIFF_LABEL[d.field] || d.field}: ${E(diffVal(d.field, d.old))} → ${E(diffVal(d.field, d.new))}</li>`).join('')}</ul></div>` : ''}
     <div class="acts">${x.pid ? `<button class="btn ghost" type="button" data-sva-open="${x.pid}">참여자 상세정보</button>` : ''}<button class="btn" type="button" data-act="modal-close">닫기</button></div>`);
 }
@@ -1921,14 +1933,24 @@ async function svExportLinks(){
 async function svExportAnswers(){
   const c = st.sv.cur, out = [];
   for(let page = 1; ; page++){ const r = await store.surveyAnswers(c.id, {}, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
-  const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no};
-    c.questions.forEach((q, i) => { o[`${i + 1}. ${q.title}`.slice(0, 80)] = svAnswerText(q, (x.a || {})[q.id]); });
+  // 열 = 지금 문항 순서 + 예전 버전에만 있던 문항(제목 뒤에 버전 표시). 각 칸은 그 응답의 버전 문항으로 풀어 씀
+  const cols = c.questions.map((q, i) => ({id:q.id, head:`${i + 1}. ${q.title}`.slice(0, 80)}));
+  (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(!cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${q.title}`.slice(0, 80)}); }));
+  const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''};
+    const qsv = svQsFor(c, x.vid);
+    cols.forEach(col => { const q = qsv.find(y => y.id === col.id); o[col.head] = q ? svAnswerText(q, (x.a || {})[col.id]) : ''; });
     o['DB 반영'] = (x.applied_diff || []).map(d => `${DIFF_LABEL[d.field] || d.field}: ${diffVal(d.field, d.old)} → ${diffVal(d.field, d.new)}`).join(' / ');
     return o; });
   const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '응답');
   const fn = `설문응답_${c.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 30)}_${todayISO().replace(/-/g, '')}.xlsx`;
   try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}건을 내려받았습니다.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
   try{ await store.logExport?.('survey_answers', data.length); }catch{}
+}
+// 다른 사람의 응답·수정이 반영된 최신 설문 정보를 다시 받음 (고치던 내용은 그대로 둠)
+async function svRefreshCur(){
+  const s = st.sv; if(!s.id || !s.cur) return;
+  const dirty = JSON.stringify(svPayload(s.draft)) !== JSON.stringify(svPayload(s.cur));
+  try{ s.cur = await store.getSurvey(s.id); if(!dirty) s.draft = JSON.parse(JSON.stringify(s.cur)); }catch{}
 }
 function svPayload(d, extra){
   const opens = d._opens !== undefined ? d._opens : kstDate(d.opens_at), closes = d._closes !== undefined ? d._closes : kstDate(d.closes_at);
@@ -1953,14 +1975,20 @@ document.addEventListener('click', async ev => {
   if((el = t.closest('[data-act="sv-new"]'))) return svNewModal();
   if((el = t.closest('[data-sv-start]'))){ const k = el.dataset.svStart; closeModal(); Object.assign(s, {mode:'detail', id:null, cur:null, tab:'questions', draft:{title:k === 'employment' ? `${new Date().getFullYear()}년 ${new Date().getMonth() + 1}월 취업 현황 조사` : '', description:'', kind:k, is_open:false, questions:svTemplate(k)}}); return renderMain(); }
   if((el = t.closest('[data-act="sv-list"]'))){ Object.assign(s, {mode:'list', id:null, cur:null, draft:null}); return renderMain(); }
-  if((el = t.closest('[data-sv-tab]'))){ s.tab = el.dataset.svTab; return renderMain(); }
-  if((el = t.closest('[data-act="sv-save"]'))){ el.disabled = true; const r = await svSave(); el.disabled = false; if(r){ toast('저장했습니다.'); renderMain(); } return; }
+  if((el = t.closest('[data-sv-tab]'))){ s.tab = el.dataset.svTab; await svRefreshCur(); return renderMain(); }
+  if((el = t.closest('[data-act="sv-save"]'))){
+    await svRefreshCur(); const c = s.cur; const changed = c && JSON.stringify(svPayload(s.draft).questions) !== JSON.stringify(svPayload(c).questions);
+    if(c && changed && c.version_responses && !confirm(`이미 응답 ${c.version_responses}건이 있어 문항을 v${c.version_no + 1}로 새로 저장합니다.\n이미 받은 응답은 v${c.version_no} 문항 그대로 남고, 바뀐 문항은 이후 응답부터 적용됩니다.\n\n저장할까요?`)) return;
+    el.disabled = true; const r = await svSave(); el.disabled = false;
+    if(r){ toast(r.new_version ? `문항 v${r.version_no}로 저장했습니다. 이후 응답부터 바뀐 문항이 적용됩니다.` : '저장했습니다.'); renderMain(); } return;
+  }
   if((el = t.closest('[data-act="sv-preview"]'))){ const c = s.cur; window.open(`${st.svUrl || c.survey_url}?p=${c.preview_key}`, '_blank', 'noopener'); return; }
   if((el = t.closest('[data-act="sv-toggle"]'))){
     const c = s.cur, next = !c.is_open;
-    if(next && !confirm('응답 받기를 켤까요? 링크를 받은 사람이 바로 응답할 수 있습니다.')) return;
+    if(next && !confirm(`설문을 공개할까요? 링크를 받은 사람이 바로 응답할 수 있습니다.${JSON.stringify(svPayload(s.draft).questions) !== JSON.stringify(svPayload(c).questions) ? '\n(고친 문항도 함께 저장됩니다)' : ''}`)) return;
+    if(!next && !confirm('설문을 마감할까요? 마감하면 링크로 더 이상 응답할 수 없습니다. 받은 응답은 그대로 남고, 필요하면 다시 공개할 수 있습니다.')) return;
     const r = await svSave({is_open:next}); if(!r) return;
-    toast(next ? (r.open_now ? '응답 받기를 켰습니다.' : r.opens_at && new Date(r.opens_at) > new Date() ? `${kstDate(r.opens_at)}부터 응답을 받습니다.` : '마감일이 지나 응답을 받지 않습니다. 마감일을 확인하세요.') : '응답 받기를 껐습니다.');
+    toast(next ? (r.open_now ? '설문을 공개했습니다.' : r.opens_at && new Date(r.opens_at) > new Date() ? `${kstDate(r.opens_at)}부터 공개됩니다.` : '마감일이 지나 응답을 받지 않습니다. 마감일을 확인하세요.') : '설문을 마감했습니다.');
     return renderMain();
   }
   if((el = t.closest('[data-act="sv-copy"]'))){ if(!confirm('이 설문의 문항을 그대로 복사해 새 설문을 만들까요? (링크·응답은 복사되지 않습니다)')) return; try{ const r = await store.copySurvey(s.cur.id); Object.assign(s, {id:r.id, cur:r, draft:JSON.parse(JSON.stringify(r)), tab:'questions'}); toast('복사했습니다. 제목과 기간을 고친 뒤 저장하세요.'); }catch(e){ toast(e.message); } return renderMain(); }
@@ -2007,18 +2035,19 @@ document.addEventListener('change', ev => {
   const t = ev.target;
   if(t.matches?.('[data-sq-addmap]') && t.value){ const d = st.sv.draft; d.questions.splice(d.questions.length - (d.questions.at(-1)?.map === 'consent' ? 1 : 0), 0, svMapQ(t.value)); return renderMain(); }
   if(t.dataset?.q !== undefined && t.type === 'checkbox') return;   // input 이벤트에서 처리
+  if(t.id === 'sv-aver'){ st.sv.aver = t.value; st.sv.apage = 1; return renderMain(); }
   if(t.closest('form')?.id === 'svtarget'){ st.sv.target[t.name] = t.value; if(t.name === 'year') st.sv.target.biz = 'all'; return renderMain(); }
 });
 async function handleSurveyForm(f, fd){
   if(f.id === 'svlinkf'){ st.sv.lf.q = String(fd.get('q') || '').trim(); st.sv.lpage = 1; await renderMain(); return true; }
-  if(f.id === 'svansf'){ st.sv.aq = String(fd.get('q') || '').trim(); st.sv.apage = 1; await renderMain(); return true; }
+  if(f.id === 'svansf'){ st.sv.aq = String(fd.get('q') || '').trim(); st.sv.aver = String(fd.get('ver') || ''); st.sv.apage = 1; await renderMain(); return true; }
   if(f.id === 'svtarget') return true;
   return false;
 }
 // 참여자 상세 '조사 응답' 탭에서 링크 설문 응답 보기
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-sv-resp]'); if(!el) return; const s = (st.detail?.surveys || []).find(x => String(x.id) === el.dataset.svResp); if(s) svOpenResponse(s.cycle_id, s); });
 async function svOpenResponse(cycleId, resp){
-  try{ const c = await store.getSurvey(cycleId); const prev = st.sv.cur; st.sv.cur = c; svAnswerModal({name:st.detail?.name, submitted_at:resp.submitted_at, version_no:resp.version_no, a:resp.answers?.q || {}, applied_diff:resp.applied_diff}); st.sv.cur = prev; }
+  try{ const c = await store.getSurvey(cycleId); const prev = st.sv.cur; st.sv.cur = c; svAnswerModal({name:st.detail?.name, submitted_at:resp.submitted_at, version_no:resp.version_no, a:resp.answers?.q || {}, applied_diff:resp.applied_diff, vid:resp.survey_version_id}); st.sv.cur = prev; }
   catch(e){ toast(e.message); }
 }
 
