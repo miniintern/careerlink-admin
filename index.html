@@ -306,6 +306,11 @@ table.afm th[scope=row]{text-align:left;font-weight:600;white-space:nowrap}
 .mextra{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line-strong);display:flex;flex-direction:column;gap:8px}.mextra .textarea{min-height:110px;font-size:12.5px;font-family:ui-monospace,Menlo,Consolas,monospace}
 .svq{border:1px solid var(--line-strong);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;background:var(--surface)}.svq.map{border-left:4px solid var(--accent)}
 .svqh{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.svrow{display:flex;gap:16px;flex-wrap:wrap;align-items:center}.svlabels{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.svq.sec{border:2px solid var(--accent);background:var(--accent-soft)}
+.svbranch{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px dashed var(--line-strong)}
+.svbr{display:grid;grid-template-columns:minmax(110px,220px) 16px minmax(0,1fr);gap:8px;align-items:center;font-size:13px}
+.svbr .select{min-height:32px;padding:3px 8px}
+.svpaths{margin:0;padding-left:20px;font-size:13px;line-height:1.9}
 .svgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.svadd{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line-strong)}
 @media (max-width:900px){.svgrid{grid-template-columns:minmax(0,1fr)}}
 .mcount{margin-top:12px;display:flex;flex-direction:column;gap:3px;font-size:14px}.mcount small{color:var(--sub);font-size:12px}
@@ -1717,7 +1722,7 @@ async function handleMailForm(f, fd){
 }
 
 /* ---------- 설문 관리 (14번 SQL): 문항 편집 · 개인별 링크 · 응답 ---------- */
-const SV_TYPES = {single:'하나 고르기', multi:'여러 개 고르기', short:'짧은 글', long:'긴 글', date:'날짜', scale:'점수', employment:'현재 일자리', contact:'연락처', consent:'개인정보 동의'};
+const SV_TYPES = {section:'섹션', single:'하나 고르기', multi:'여러 개 고르기', short:'짧은 글', long:'긴 글', date:'날짜', scale:'점수', employment:'현재 일자리', contact:'연락처', consent:'개인정보 동의'};
 const SV_MAPS = {status:'현재 상태', desired_jobs:'희망 직무', employment:'현재 일자리', interests:'관심 분야', career_stage:'커리어 단계', supports:'필요 지원 서비스', aftercare:'사후관리 희망', contact:'연락처', consent:'개인정보 동의'};
 const SV_STATUS_LABELS = {seeking:'구직 중', employed:'재직 중', startup:'창업', education:'진학·교육 중', other:'기타'};
 const SV_AFTER_LABELS = {yes:'참여하겠습니다', no:'참여하지 않겠습니다', later:'나중에 결정하겠습니다'};
@@ -1743,6 +1748,7 @@ function svTemplate(kind){
   return [svMapQ('consent')];
 }
 function svBlankQ(type){
+  if(type === 'section') return {id:'s' + Math.random().toString(36).slice(2, 8), type:'section', title:'새 섹션', help:'', after:'next'};
   const base = {id:svNewId(), type, title:'', help:'', required:false};
   if(type === 'single' || type === 'multi') return {...base, options:['선택지 1', '선택지 2'], other:false};
   if(type === 'scale') return {...base, min:1, max:5, scale_left:'전혀 아니다', scale_right:'매우 그렇다'};
@@ -1816,28 +1822,90 @@ async function svDetailView(){
   ${body}`;
 }
 
+/* ---- 섹션·조건부 분기 (16번 SQL) ----
+   · 섹션 = 문항 목록 사이에 넣는 'section' 항목. 섹션을 마치면 after(다음 순서 / 뒤쪽 섹션 / 제출)로 이동
+   · '하나 고르기' 문항의 goto = {선택지: 이동할 곳}. 섹션 안에서 마지막으로 해당하는 이동이 섹션의 after보다 먼저
+   · 이동은 뒤쪽 섹션으로만 (순환 방지). 개인정보 동의 문항은 섹션과 관계없이 항상 맨 끝에 보임 */
+const svSecList = qs => qs.map((q, i) => ({q, i})).filter(x => x.q.type === 'section');
+const svOptLabel = (q, o) => o === '__other' ? '기타' : ((q.labels || {})[o] || o);
+function svTargetOpts(qs, i, cur){
+  const later = svSecList(qs).filter(x => x.i > i);
+  return `<option value="next" ${!cur || cur === 'next' ? 'selected' : ''}>다음 순서대로</option>${later.map(x => `<option value="${E(x.q.id)}" ${cur === x.q.id ? 'selected' : ''}>섹션: ${E(x.q.title || '(제목 없음)')}</option>`).join('')}<option value="submit" ${cur === 'submit' ? 'selected' : ''}>설문 끝내기 (제출)</option>`;
+}
+function svCheckBranch(qs){
+  const pos = Object.fromEntries(svSecList(qs).map(x => [x.q.id, x.i]));
+  for(const [i, q] of qs.entries()){
+    const chk = (t, where) => !t || t === 'next' || t === 'submit' ? '' : pos[t] == null ? `${where}: 이동할 섹션이 없어요. 다시 골라 주세요.` : pos[t] <= i ? `${where}: 앞쪽 섹션으로는 이동할 수 없어요 (순환 방지). 뒤쪽 섹션을 골라 주세요.` : '';
+    if(q.type === 'section'){ const e = chk(q.after, `섹션 '${q.title}'을 마친 뒤 이동`); if(e) return e; }
+    if(q.goto) for(const [k, t] of Object.entries(q.goto)){ const e = chk(t, `'${q.title}'의 선택지 '${svOptLabel(q, k)}'`); if(e) return e; }
+  }
+  return '';
+}
+// 가능한 모든 경로 (섹션마다 마지막 분기 문항의 선택지별로 갈라짐, 최대 40개)
+function svPathsList(qs){
+  const secs = []; let cur = {id:'_start', after:'next', items:[], head:null};
+  for(const q of qs){ if(q.type === 'section'){ secs.push(cur); cur = {id:q.id, after:q.after || 'next', items:[], head:q}; } else if(q.type !== 'consent') cur.items.push(q); }
+  secs.push(cur);
+  const out = [];
+  const walk = (i, trail, depth) => {
+    if(out.length >= 40) return;
+    if(i >= secs.length || depth > 60){ out.push(trail.concat('제출')); return; }
+    const sec = secs[i], name = sec.head ? sec.head.title || '(제목 없음)' : (sec.items.length ? '처음' : null);
+    const go = (target, label) => {
+      const t2 = name ? trail.concat(label ? `${name} [${label}]` : name) : trail;
+      if(target === 'submit') return out.push(t2.concat('제출'));
+      if(!target || target === 'next') return walk(i + 1, t2, depth + 1);
+      const j = secs.findIndex(s => s.id === target); return walk(j > i ? j : i + 1, t2, depth + 1);
+    };
+    const bq = [...sec.items].reverse().find(q => q.type === 'single' && q.goto && Object.values(q.goto).some(v => v && v !== 'next'));
+    if(!bq) return go(sec.after || 'next', '');
+    const groups = new Map();
+    [...bq.options, ...(bq.other ? ['__other'] : [])].forEach(o => { const tg = bq.goto[o] && bq.goto[o] !== 'next' ? bq.goto[o] : (sec.after || 'next'); if(!groups.has(tg)) groups.set(tg, []); groups.get(tg).push(svOptLabel(bq, o)); });
+    for(const [tg, labs] of groups) go(tg, `${bq.title}: ${labs.join(', ')}`);
+  };
+  walk(0, [], 0); return out;
+}
+function svPathsHtml(qs){
+  if(!qs.some(q => q.type === 'section' || q.goto)) return '';
+  const err = svCheckBranch(qs), paths = err ? [] : svPathsList(qs);
+  return `<div class="ph"><h2>분기 경로 ${err ? '' : paths.length + '가지'}</h2><small>저장한 뒤 [미리보기]에서 선택지를 바꿔 가며 직접 확인할 수 있어요</small></div>
+    ${err ? `<div class="err" style="font-size:13px">${E(err)}</div>` : `<ol class="svpaths">${paths.map(pth => `<li>${pth.map(E).join(' <span class="dim">→</span> ')}</li>`).join('')}</ol>`}
+    <p class="dim" style="font-size:12px;margin:6px 0 0">개인정보 동의 문항은 어느 경로든 맨 끝에 보여요. 건너뛴 섹션의 문항은 응답 대상에서 빠지고, 필수 검사도 하지 않아요.</p>`;
+}
+let svPathTimer = null;
+function svRefreshPaths(){ clearTimeout(svPathTimer); svPathTimer = setTimeout(() => { const el = $('#sv-paths'); if(el && st.sv.draft){ const h = svPathsHtml(st.sv.draft.questions); el.innerHTML = h; el.hidden = !h; } }, 200); }
 function svEditor(d, c){
   const locked = !!c?.locked, canEdit = st.user.role !== 'viewer';
   const dis = canEdit ? '' : 'disabled';
   const present = new Set(d.questions.map(q => q.map).filter(Boolean));
+  let qn = 0, sn = 0; const nums = d.questions.map(q => q.type === 'section' ? 's' + (++sn) : ++qn);
   const qCard = (q, i) => {
+    const moves = canEdit ? `<button class="btn ghost sm" type="button" data-sq-move="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="위로">↑</button><button class="btn ghost sm" type="button" data-sq-move="${i}:1" ${i === d.questions.length - 1 ? 'disabled' : ''} aria-label="아래로">↓</button>` : '';
+    if(q.type === 'section') return `<div class="svq sec"><div class="svqh"><span class="tag" style="background:var(--accent);color:#fff">섹션 ${nums[i].slice(1)}</span><span style="flex:1"></span>${moves}${canEdit ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
+      <div class="f"><label>섹션 제목</label><input class="input" data-q="${i}" data-k="title" value="${E(q.title)}" maxlength="300" ${dis}></div>
+      <div class="f"><label>섹션 설명 (선택)</label><textarea class="textarea" rows="2" data-q="${i}" data-k="help" ${dis}>${E(q.help || '')}</textarea></div>
+      <div class="f"><label>이 섹션을 마치면</label><select class="select" data-q="${i}" data-k="after" ${dis}>${svTargetOpts(d.questions, i, q.after)}</select>
+        <small class="dim">섹션 안 문항의 선택지에 이동이 정해져 있으면 그 이동이 먼저 적용돼요.</small></div></div>`;
     const mapped = !!q.map, fixed = q.map === 'status' || q.map === 'aftercare';
     const optBox = (q.type === 'single' || q.type === 'multi') ? (fixed
       ? `<div class="f"><label>선택지 이름 <small class="dim">(DB 값과 연결되어 있어 이름만 바꿀 수 있습니다)</small></label><div class="svlabels">${q.options.map(o => `<input class="input" data-q="${i}" data-k="label:${o}" value="${E((q.labels || {})[o] || o)}" ${dis}>`).join('')}</div></div>`
       : `<div class="f"><label>선택지 <small class="dim">한 줄에 하나씩${locked ? ' · 응답이 들어와 추가만 할 수 있습니다' : ''}</small></label><textarea class="textarea" rows="${Math.min(Math.max(q.options.length, 3), 10)}" data-q="${i}" data-k="options" ${dis}>${E(q.options.join('\n'))}</textarea></div>
          <div class="svrow"><label class="mchk"><input type="checkbox" data-q="${i}" data-k="other" ${q.other ? 'checked' : ''} ${dis}><span>'기타(직접 입력)' 함께 보여 주기</span></label>
          ${q.type === 'multi' ? `<label class="mchk">최대 <input class="input" style="width:64px;min-height:30px;padding:2px 6px" type="number" min="0" max="50" data-q="${i}" data-k="max" value="${q.max || ''}" ${dis}>개까지 <small class="dim">(비우면 제한 없음)</small></label>` : ''}</div>`) : '';
+    const later = svSecList(d.questions).some(x => x.i > i);
+    const brBox = q.type === 'single' ? `<div class="svrow"><label class="mchk"><input type="checkbox" data-q="${i}" data-k="branch" ${q.goto ? 'checked' : ''} ${dis}><span>답변에 따라 다른 섹션으로 이동</span></label></div>
+      ${q.goto ? `<div class="svbranch">${[...q.options, ...(q.other ? ['__other'] : [])].map(o => `<label class="svbr"><span>${E(svOptLabel(q, o))}</span><span class="dim">→</span><select class="select" data-q="${i}" data-k="goto:${E(o)}" ${dis}>${svTargetOpts(d.questions, i, q.goto[o])}</select></label>`).join('')}
+        ${later ? '' : '<p class="dim" style="font-size:12px;margin:0">이 문항 뒤에 섹션이 없어요. 아래 [+ 섹션]으로 이동할 섹션을 먼저 추가하세요.</p>'}</div>` : ''}` : '';
     const scaleBox = q.type === 'scale' ? `<div class="svrow"><label class="mchk">점수 <input class="input" style="width:56px;min-height:30px;padding:2px 6px" type="number" min="0" max="1" data-q="${i}" data-k="min" value="${q.min ?? 1}" ${dis}> ~ <input class="input" style="width:56px;min-height:30px;padding:2px 6px" type="number" min="2" max="10" data-q="${i}" data-k="max" value="${q.max ?? 5}" ${dis}></label>
       <label class="mchk">왼쪽 글 <input class="input" style="min-height:30px;padding:2px 8px" data-q="${i}" data-k="scale_left" value="${E(q.scale_left || '')}" ${dis}></label><label class="mchk">오른쪽 글 <input class="input" style="min-height:30px;padding:2px 8px" data-q="${i}" data-k="scale_right" value="${E(q.scale_right || '')}" ${dis}></label></div>` : '';
     const fixedNote = {employment:'회사·기관명, 직무, 고용형태, 입사일, 근무지역을 묻습니다. 현재 상태가 재직·창업일 때만 보입니다.', contact:'휴대전화와 이메일을 묻습니다. 적은 경우에만 참여자 정보가 바뀝니다.',
-      consent:'[필수] 개인정보 수집·이용 동의를 받습니다. 모든 설문에 꼭 있어야 합니다.'}[q.type];
+      consent:'[필수] 개인정보 수집·이용 동의를 받습니다. 모든 설문에 꼭 있어야 하고, 섹션과 관계없이 항상 맨 끝에 보입니다.'}[q.type];
     return `<div class="svq ${mapped ? 'map' : ''}">
-      <div class="svqh"><b>${i + 1}.</b> <span class="tag">${SV_TYPES[q.type]}</span>${mapped ? `<span class="tag" style="background:var(--accent-soft);color:var(--accent)">DB 반영 · ${SV_MAPS[q.map]}</span>` : ''}
-        <span style="flex:1"></span>${canEdit ? `<button class="btn ghost sm" type="button" data-sq-move="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="위로">↑</button><button class="btn ghost sm" type="button" data-sq-move="${i}:1" ${i === d.questions.length - 1 ? 'disabled' : ''} aria-label="아래로">↓</button>
-        ${q.map === 'consent' || locked ? '' : `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>`}` : ''}</div>
+      <div class="svqh"><b>${nums[i]}.</b> <span class="tag">${SV_TYPES[q.type]}</span>${mapped ? `<span class="tag" style="background:var(--accent-soft);color:var(--accent)">DB 반영 · ${SV_MAPS[q.map]}</span>` : ''}
+        <span style="flex:1"></span>${moves}${canEdit && !(q.map === 'consent' || locked) ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
       <div class="f"><label>문항</label><input class="input" data-q="${i}" data-k="title" value="${E(q.title)}" maxlength="300" ${dis}></div>
       <div class="f"><label>${q.type === 'consent' ? '동의 안내 문구' : '설명 (선택)'}</label><textarea class="textarea" rows="${q.type === 'consent' ? 5 : 2}" data-q="${i}" data-k="help" ${dis}>${E(q.help || '')}</textarea></div>
-      ${optBox}${scaleBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
+      ${optBox}${brBox}${scaleBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
       <div class="svrow">${q.type !== 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="required" ${q.required ? 'checked' : ''} ${dis}><span>필수</span></label>` : ''}
         ${q.type === 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="marketing" ${q.marketing ? 'checked' : ''} ${dis}><span>[선택] 마케팅 정보 수신 동의도 함께 묻기</span></label>` : ''}</div>
     </div>`;
@@ -1853,11 +1921,12 @@ function svEditor(d, c){
       <div class="f"><label for="sv-close">마감일 <small class="dim">그날 밤 11:59까지</small></label><input class="input" type="date" id="sv-close" data-svf="closes" value="${kstDate(d.closes_at)}" ${dis}></div>
       <div class="f"><label for="sv-kind">구분</label><select class="select" id="sv-kind" data-svf="kind" ${dis}><option value="employment" ${d.kind === 'employment' ? 'selected' : ''}>취업 현황 조사</option><option value="custom" ${d.kind !== 'employment' ? 'selected' : ''}>일반 설문</option></select></div>
     </div></div>
-  <div class="panel"><div class="ph"><h2>문항 ${d.questions.length}개</h2><small>'DB 반영' 문항의 응답은 참여자 DB에 바로 반영되고, 나머지는 응답 기록으로 저장됩니다</small></div>
+  <div class="panel"><div class="ph"><h2>문항 ${qn}개${sn ? ` · 섹션 ${sn}개` : ''}</h2><small>'DB 반영' 문항의 응답은 참여자 DB에 바로 반영되고, 나머지는 응답 기록으로 저장됩니다</small></div>
     <div style="display:flex;flex-direction:column;gap:10px">${d.questions.map(qCard).join('')}</div>
-    ${canEdit && !locked ? `<div class="svadd"><span class="dim" style="font-size:12.5px">문항 추가</span>${['single','multi','short','long','scale','date'].map(t => `<button class="btn ghost sm" type="button" data-sq-add="${t}">+ ${SV_TYPES[t]}</button>`).join('')}
+    ${canEdit && !locked ? `<div class="svadd"><span class="dim" style="font-size:12.5px">추가</span><button class="btn ghost sm" type="button" data-sq-add="section" title="문항을 섹션으로 나누고, 답에 따라 다른 섹션으로 보낼 수 있어요">+ 섹션</button>${['single','multi','short','long','scale','date'].map(t => `<button class="btn ghost sm" type="button" data-sq-add="${t}">+ ${SV_TYPES[t]}</button>`).join('')}
       ${addable.length ? `<select class="select" data-sq-addmap style="min-height:32px;padding:3px 8px"><option value="">+ DB 반영 문항</option>${addable.map(m => `<option value="${m}">${SV_MAPS[m]}</option>`).join('')}</select>` : ''}</div>` : ''}
   </div>
+  <div class="panel" id="sv-paths" ${svPathsHtml(d.questions) ? '' : 'hidden'}>${svPathsHtml(d.questions)}</div>
   ${canEdit ? `<div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:13px;color:var(--sub)">저장한 뒤 [미리보기]로 참여자 화면을 확인하고, [대상·링크]에서 링크를 만드세요.</span>
     <button class="btn" type="button" data-act="sv-save">저장</button></div>` : ''}`;
 }
@@ -1898,8 +1967,8 @@ async function svLinksTab(c){
 async function svAnswersTab(c){
   const s = st.sv; const r = await store.surveyAnswers(c.id, {q:s.aq || '', version:s.aver || ''}, s.apage, 50); st.svAnsRows = r.rows;
   const vers = c.versions || [];
-  const qs = c.questions.filter(q => q.type !== 'consent').slice(0, 4);
-  const cell = (x, q) => { const vq = svQsFor(c, x.vid).find(y => y.id === q.id); return vq ? E(svAnswerText(vq, (x.a || {})[q.id]).slice(0, 40)) : '<span class="dim">없던 문항</span>'; };
+  const qs = c.questions.filter(q => q.type !== 'consent' && q.type !== 'section').slice(0, 4);
+  const cell = (x, q) => { if(x.path && !x.path.includes(q.id)) return '<span class="dim">해당 없음</span>'; const vq = svQsFor(c, x.vid).find(y => y.id === q.id); return vq ? E(svAnswerText(vq, (x.a || {})[q.id]).slice(0, 40)) : '<span class="dim">없던 문항</span>'; };
   return `<div class="panel"><div class="ph"><h2>응답 ${fmtNum(r.total)}건</h2><span class="toolbar"><button class="btn ghost sm" type="button" data-act="sv-ans-xlsx" ${r.total ? '' : 'disabled'}>응답 엑셀 다운로드</button></span></div>
     <form class="toolbar" id="svansf" role="search"><input class="input search" name="q" value="${E(s.aq || '')}" placeholder="이름 · 관리번호">
       ${vers.length > 1 ? `<select class="select" name="ver" id="sv-aver" aria-label="문항 버전"><option value="">모든 버전</option>${vers.map(v => `<option value="${v.id}" ${String(s.aver) === String(v.id) ? 'selected' : ''}>v${v.version_no} 응답 (${fmtNum(v.responses)})</option>`).join('')}</select>` : ''}
@@ -1915,7 +1984,7 @@ function svAnswerModal(x){
   modal(`<h3>${E(x.name || '')} 응답 <span class="dim" style="font-size:13px">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` · ${x.version_no}번째 제출` : ''}${vno ? ` · 문항 v${vno}` : ''}</span></h3>
     ${vno && vno !== c.version_no ? `<p style="font-size:12.5px;margin:0;color:var(--sub)">이 응답은 v${vno} 문항으로 제출되어, 당시 문항 그대로 보여 줍니다. (지금 문항은 v${c.version_no})</p>` : ''}
     <dl style="display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:6px 14px;margin:0;font-size:13px;max-height:55vh;overflow:auto">
-    ${qsv.map(q => `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
+    ${qsv.map(q => q.type === 'section' ? `<dt style="grid-column:1/-1;margin-top:6px;font-weight:600;color:var(--accent)">섹션 · ${E(q.title)}</dt>` : x.path && !x.path.includes(q.id) ? `<dt style="color:var(--faint)">${E(q.title)}</dt><dd style="margin:0" class="dim">해당 없음 (분기로 건너뜀)</dd>` : `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
     ${(x.applied_diff || []).length ? `<div style="font-size:12.5px"><b>참여자 DB에 반영된 항목</b><ul style="margin:4px 0 0;padding-left:18px">${x.applied_diff.map(d => `<li>${DIFF_LABEL[d.field] || d.field}: ${E(diffVal(d.field, d.old))} → ${E(diffVal(d.field, d.new))}</li>`).join('')}</ul></div>` : ''}
     <div class="acts">${x.pid ? `<button class="btn ghost" type="button" data-sva-open="${x.pid}">참여자 상세정보</button>` : ''}<button class="btn" type="button" data-act="modal-close">닫기</button></div>`);
 }
@@ -1934,11 +2003,11 @@ async function svExportAnswers(){
   const c = st.sv.cur, out = [];
   for(let page = 1; ; page++){ const r = await store.surveyAnswers(c.id, {}, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
   // 열 = 지금 문항 순서 + 예전 버전에만 있던 문항(제목 뒤에 버전 표시). 각 칸은 그 응답의 버전 문항으로 풀어 씀
-  const cols = c.questions.map((q, i) => ({id:q.id, head:`${i + 1}. ${q.title}`.slice(0, 80)}));
-  (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(!cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${q.title}`.slice(0, 80)}); }));
+  const cols = c.questions.filter(q => q.type !== 'section').map((q, i) => ({id:q.id, head:`${i + 1}. ${q.title}`.slice(0, 80)}));
+  (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(q.type !== 'section' && !cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${q.title}`.slice(0, 80)}); }));
   const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''};
     const qsv = svQsFor(c, x.vid);
-    cols.forEach(col => { const q = qsv.find(y => y.id === col.id); o[col.head] = q ? svAnswerText(q, (x.a || {})[col.id]) : ''; });
+    cols.forEach(col => { const q = qsv.find(y => y.id === col.id); o[col.head] = !q ? '' : x.path && !x.path.includes(col.id) ? '해당 없음' : svAnswerText(q, (x.a || {})[col.id]); });
     o['DB 반영'] = (x.applied_diff || []).map(d => `${DIFF_LABEL[d.field] || d.field}: ${diffVal(d.field, d.old)} → ${diffVal(d.field, d.new)}`).join(' / ');
     return o; });
   const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '응답');
@@ -1956,12 +2025,15 @@ function svPayload(d, extra){
   const opens = d._opens !== undefined ? d._opens : kstDate(d.opens_at), closes = d._closes !== undefined ? d._closes : kstDate(d.closes_at);
   return {id:d.id || null, title:(d.title || '').trim(), description:d.description || '', kind:d.kind || 'custom',
     opens_at: opens ? `${opens}T00:00:00+09:00` : null, closes_at: closes ? `${closes}T23:59:59+09:00` : null, is_open:!!d.is_open,
-    questions:d.questions.map(q => { const o = {...q}; if(o.options) o.options = o.options.map(x => String(x).trim()).filter(Boolean); if(o.max === '' || o.max == null) delete o.max; return o; }), ...(extra || {})};
+    questions:d.questions.map(q => { const o = {...q}; if(o.options) o.options = o.options.map(x => String(x).trim()).filter(Boolean); if(o.max === '' || o.max == null) delete o.max;
+      if(o.goto){ if(o.type !== 'single') delete o.goto; else { const ok = new Set([...(o.options || []), ...(o.other ? ['__other'] : [])]); o.goto = Object.fromEntries(Object.entries(o.goto).filter(([k, v]) => ok.has(k) && v && v !== 'next')); } }
+      return o; }), ...(extra || {})};
 }
 async function svSave(extra){
   const d = st.sv.draft; const bad = d.questions.findIndex(q => !String(q.title || '').trim());
   if(!String(d.title || '').trim()) return toast('설문 제목을 입력하세요.'), false;
-  if(bad >= 0) return toast(`${bad + 1}번 문항 제목이 비어 있습니다.`), false;
+  if(bad >= 0) return toast(`${d.questions[bad].type === 'section' ? '섹션' : (bad + 1) + '번 문항'} 제목이 비어 있습니다.`), false;
+  const brErr = svCheckBranch(d.questions); if(brErr) return toast(brErr), false;
   try{ const r = await store.saveSurvey(svPayload(d, extra)); st.sv.cur = r; st.sv.id = r.id; st.sv.draft = JSON.parse(JSON.stringify(r)); return r; }
   catch(e){ toast(e.message); return false; }
 }
@@ -1993,6 +2065,11 @@ document.addEventListener('click', async ev => {
   }
   if((el = t.closest('[data-act="sv-copy"]'))){ if(!confirm('이 설문의 문항을 그대로 복사해 새 설문을 만들까요? (링크·응답은 복사되지 않습니다)')) return; try{ const r = await store.copySurvey(s.cur.id); Object.assign(s, {id:r.id, cur:r, draft:JSON.parse(JSON.stringify(r)), tab:'questions'}); toast('복사했습니다. 제목과 기간을 고친 뒤 저장하세요.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-sq-add]'))){ s.draft.questions.splice(s.draft.questions.length - (s.draft.questions.at(-1)?.map === 'consent' ? 1 : 0), 0, svBlankQ(el.dataset.sqAdd)); return renderMain(); }
+  if((el = t.closest('[data-sq-del]')) && s.draft.questions[+el.dataset.sqDel]?.type === 'section'){
+    const i = +el.dataset.sqDel, sid = s.draft.questions[i].id; let n = 0;
+    s.draft.questions.forEach(q => { if(q.after === sid){ q.after = 'next'; n++; } if(q.goto) for(const k in q.goto) if(q.goto[k] === sid){ q.goto[k] = 'next'; n++; } });
+    s.draft.questions.splice(i, 1); if(n) toast(`이 섹션으로 가던 이동 ${n}곳을 '다음 순서대로'로 바꿨습니다.`); return renderMain();
+  }
   if((el = t.closest('[data-sq-del]'))){ const i = +el.dataset.sqDel, q = s.draft.questions[i]; if(q.map && !confirm(`'${SV_MAPS[q.map]}'은(는) DB 반영 문항입니다. 빼면 이 설문에서는 해당 정보가 참여자 DB에 반영되지 않습니다. 뺄까요?`)) return; s.draft.questions.splice(i, 1); return renderMain(); }
   if((el = t.closest('[data-sq-move]'))){ const [i, dlt] = el.dataset.sqMove.split(':').map(Number); const a = s.draft.questions; const j = i + dlt; if(j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; return renderMain(); }
   if((el = t.closest('[data-act="sv-issue"]'))){
@@ -2023,11 +2100,14 @@ document.addEventListener('input', ev => {
   if(t.dataset.svf){ const k = t.dataset.svf; if(k === 'opens') d._opens = t.value; else if(k === 'closes') d._closes = t.value; else d[k] = t.value; if(k === 'title'){ const h = $('#main .head h1'); if(h) h.textContent = t.value || '새 설문'; } return; }
   if(t.dataset.q !== undefined){
     const q = d.questions[+t.dataset.q], k = t.dataset.k;
+    if(k === 'branch'){ if(t.checked) q.goto = q.goto || {}; else delete q.goto; return renderMain(); }
+    if(k.startsWith('goto:')){ (q.goto = q.goto || {})[k.slice(5)] = t.value; return svRefreshPaths(); }
     if(k.startsWith('label:')) (q.labels = q.labels || {})[k.slice(6)] = t.value;
     else if(k === 'options') q.options = t.value.split('\n');
     else if(['required','other','marketing'].includes(k)) q[k] = t.checked;
     else if(['max','min'].includes(k)) q[k] = t.value === '' ? '' : +t.value;
     else q[k] = t.value;
+    svRefreshPaths();
   }
 });
 document.addEventListener('change', ev => {
@@ -2047,7 +2127,7 @@ async function handleSurveyForm(f, fd){
 // 참여자 상세 '조사 응답' 탭에서 링크 설문 응답 보기
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-sv-resp]'); if(!el) return; const s = (st.detail?.surveys || []).find(x => String(x.id) === el.dataset.svResp); if(s) svOpenResponse(s.cycle_id, s); });
 async function svOpenResponse(cycleId, resp){
-  try{ const c = await store.getSurvey(cycleId); const prev = st.sv.cur; st.sv.cur = c; svAnswerModal({name:st.detail?.name, submitted_at:resp.submitted_at, version_no:resp.version_no, a:resp.answers?.q || {}, applied_diff:resp.applied_diff, vid:resp.survey_version_id}); st.sv.cur = prev; }
+  try{ const c = await store.getSurvey(cycleId); const prev = st.sv.cur; st.sv.cur = c; svAnswerModal({name:st.detail?.name, submitted_at:resp.submitted_at, version_no:resp.version_no, a:resp.answers?.q || {}, applied_diff:resp.applied_diff, vid:resp.survey_version_id, path:resp.answers?.path}); st.sv.cur = prev; }
   catch(e){ toast(e.message); }
 }
 
