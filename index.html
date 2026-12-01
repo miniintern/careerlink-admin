@@ -1939,6 +1939,7 @@ function svEditor(d, c){
       <div class="f"><label>${q.type === 'consent' ? '동의 안내 문구' : '설명 (선택)'}</label><textarea class="textarea" rows="${q.type === 'consent' ? 5 : 2}" data-q="${i}" data-k="help" ${dis}>${E(q.help || '')}</textarea></div>
       ${optBox}${brBox}${scaleBox}${condBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
       <div class="svrow">${q.type !== 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="required" ${q.required ? 'checked' : ''} ${dis}><span>필수</span></label>` : ''}
+        ${['single','multi','short','long'].includes(q.type) ? `<label class="mchk" title="참여자에게 등록된 휴대전화·이메일을 일부 가려서(010-****-5678) 이 문항 안에 보여 줍니다"><input type="checkbox" data-q="${i}" data-k="show_me" ${q.show_me === true || (q.show_me !== false && !d.questions.some(x => x.show_me === true) && d.questions.some(c => c.type === 'contact' && c.show_if && c.show_if.q === q.id)) ? 'checked' : ''} ${dis}><span>등록된 연락처 함께 보여 주기</span></label>` : ''}
         ${q.type === 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="marketing" ${q.marketing ? 'checked' : ''} ${dis}><span>[선택] 마케팅 정보 수신 동의도 함께 묻기</span></label>` : ''}</div>
     </div>`;
   };
@@ -2035,7 +2036,7 @@ function svAnswerModal(x){
   modal(`<h3>${E(x.name || '')} 응답 <span class="dim" style="font-size:13px">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` · ${x.version_no}번째 제출` : ''}${vno ? ` · 문항 v${vno}` : ''}</span></h3>
     ${vno && vno !== c.version_no ? `<p style="font-size:12.5px;margin:0;color:var(--sub)">이 응답은 v${vno} 문항으로 제출되어, 당시 문항 그대로 보여 줍니다. (지금 문항은 v${c.version_no})</p>` : ''}
     <dl style="display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:6px 14px;margin:0;font-size:13px;max-height:55vh;overflow:auto">
-    ${qsv.map(q => q.type === 'section' ? `<dt style="grid-column:1/-1;margin-top:6px;font-weight:600;color:var(--accent)">섹션 · ${E(q.title)}</dt>` : x.path && !x.path.includes(q.id) ? `<dt style="color:var(--faint)">${E(q.title)}</dt><dd style="margin:0" class="dim">해당 없음 (답에 따라 건너뜀)</dd>` : `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
+    ${qsv.map(q => q.type === 'section' ? `<dt style="grid-column:1/-1;margin-top:6px;font-weight:600;color:var(--accent)">섹션 · ${E(q.title)}</dt>` : x.path && !x.path.includes(q.id) ? `<dt style="color:var(--faint)">${E(q.title)}</dt><dd style="margin:0" class="dim">해당 없음 (답에 따라 건너뜀)</dd>` : `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0;white-space:pre-line">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
     ${(x.applied_diff || []).length ? `<div style="font-size:12.5px"><b>참여자 DB에 반영된 항목</b><ul style="margin:4px 0 0;padding-left:18px">${x.applied_diff.map(d => `<li>${DIFF_LABEL[d.field] || d.field}: ${E(diffVal(d.field, d.old))} → ${E(diffVal(d.field, d.new))}</li>`).join('')}</ul></div>` : ''}
     ${x.test ? '<p style="font-size:12.5px;margin:0;color:var(--sub)">테스트 응답이라 참여자 DB에는 반영되지 않았어요.</p>' : ''}
     <div class="acts">${x.pid ? `<button class="btn ghost" type="button" data-sva-open="${x.pid}">참여자 상세정보</button>` : ''}<button class="btn" type="button" data-act="modal-close">닫기</button></div>`);
@@ -2168,6 +2169,7 @@ document.addEventListener('input', ev => {
     if(k.startsWith('cond_in:')){ const o = k.slice(8), inn = new Set(q.show_if.in || []); if(t.checked) inn.add(o); else inn.delete(o); q.show_if.in = svCondOpts(d.questions.find(x => x.id === q.show_if.q) || {}).filter(x => inn.has(x)); return svRefreshPaths(); }
     if(k.startsWith('label:')) (q.labels = q.labels || {})[k.slice(6)] = t.value;
     else if(k === 'options') q.options = t.value.split('\n');
+    else if(k === 'show_me'){ d.questions.forEach(x => delete x.show_me); if(t.checked) q.show_me = true; else d.questions.forEach(c => { if(c.type === 'contact' && c.show_if && c.show_if.q === q.id) q.show_me = false; }); return renderMain(); }
     else if(['required','other','marketing'].includes(k)) q[k] = t.checked;
     else if(['max','min'].includes(k)) q[k] = t.value === '' ? '' : +t.value;
     else q[k] = t.value;
