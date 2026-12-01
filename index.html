@@ -913,6 +913,9 @@ function makeSupabaseStore(cfg){
     async surveyLinks(cid, f, page, size){ return rpc('list_survey_links', {cid, f, page, size}); },
     async surveyAnswers(cid, f, page, size){ return rpc('list_survey_answers', {cid, f, page, size}); },
     async revokeSurveyLink(id){ return rpc('revoke_survey_link', {link_id:id}); },
+    async deleteSurvey(cid){ return rpc('delete_survey', {cid}); },
+    async restoreSurvey(cid){ return rpc('restore_survey', {cid}); },
+    async purgeSurvey(cid){ return rpc('purge_survey', {cid}); },
     async surveyTests(cid){ return rpc('list_survey_tests', {cid}); },
     async createSurveyTestLink(cid, lbl){ return rpc('create_survey_test_link', {cid, lbl}); },
     async deleteSurveyTestLink(tid){ return rpc('delete_survey_test_link', {tid}); },
@@ -1560,7 +1563,7 @@ async function mailComposeView(){
     </div>
     <div class="mextra">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:13.5px">설문 링크</b>
-        <select class="select" id="mail-survey" style="min-height:32px;padding:3px 8px" aria-label="설문 링크"><option value="">넣지 않음</option>${(st.svRows || []).filter(x => !x.legacy).map(x => `<option value="${x.id}" ${String(d.survey_id) === String(x.id) ? 'selected' : ''}>${E(x.title)}${x.open_now ? '' : ' (응답 받기 꺼짐)'}</option>`).join('')}</select>
+        <select class="select" id="mail-survey" style="min-height:32px;padding:3px 8px" aria-label="설문 링크"><option value="">넣지 않음</option>${(st.svRows || []).filter(x => !x.legacy && !x.deleted_at).map(x => `<option value="${x.id}" ${String(d.survey_id) === String(x.id) ? 'selected' : ''}>${E(x.title)}${x.open_now ? '' : ' (응답 받기 꺼짐)'}</option>`).join('')}</select>
         ${d.survey_id ? `<label class="mchk"><input type="checkbox" id="mail-svpend" ${d.survey_pending_only ? 'checked' : ''}><span>아직 응답하지 않은 사람에게만</span></label><button class="btn ghost sm" type="button" data-act="mail-svinsert">본문에 '설문 참여하기' 버튼 넣기</button>` : ''}</div>
       ${d.survey_id ? `<small class="dim">본문의 <code>{{조사링크}}</code>가 받는 사람마다 자기 링크로 바뀝니다. 링크가 없던 사람은 보낼 때 자동으로 만들어집니다. 참여자 DB에 없는 주소에는 보내지 않습니다.${(st.svRows || []).find(x => String(x.id) === String(d.survey_id))?.open_now ? '' : ' <b style="color:var(--warn)">이 설문은 지금 응답 받기가 꺼져 있습니다.</b>'}</small>` : ''}
     </div>
@@ -1788,7 +1791,8 @@ async function svView(){
   if(st.svLegacy) return `<div style="margin-bottom:10px"><button class="btn ghost sm" type="button" data-act="sv-back-new">← 설문 관리로</button></div>` + await surveysView();
   if(st.sv.mode !== 'list' && (st.sv.draft || st.sv.id)) return svDetailView();
   const r = await svList(); const canEdit = st.user.role !== 'viewer';
-  const rows = r.rows.filter(x => !x.legacy), legacy = r.rows.filter(x => x.legacy);
+  const rows = r.rows.filter(x => !x.legacy && !x.deleted_at), legacy = r.rows.filter(x => x.legacy), trash = r.rows.filter(x => !x.legacy && x.deleted_at);
+  if(st.svTrash) return svTrashView(trash);
   return `<div class="head"><div><h1>설문 관리</h1><p>설문을 만들고, 참여자마다 개인 링크를 보내 응답을 받습니다. 'DB 반영 문항'의 응답은 참여자 DB에 바로 반영됩니다.</p></div>
     ${canEdit ? '<button class="btn" type="button" data-act="sv-new">새 설문 만들기</button>' : ''}</div>
   <div class="panel">${rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>제목</th><th>구분</th><th>상태</th><th>기간</th><th class="num">링크</th><th class="num">응답</th><th class="num">응답률</th><th>만든 날</th></tr></thead><tbody>
@@ -1796,9 +1800,22 @@ async function svView(){
       <td><span class="tag" ${sc === 'good' ? 'style="background:var(--good-soft);color:var(--good)"' : ''}>${sl}</span></td><td class="num">${x.opens_at || x.closes_at ? `${kstDate(x.opens_at) || '바로'} ~ ${kstDate(x.closes_at) || '마감 없음'}` : '-'}</td>
       <td class="num">${fmtNum(x.links)}</td><td class="num">${fmtNum(x.responded)}</td><td class="num">${x.links ? Math.round(x.responded / x.links * 100) + '%' : '-'}</td><td class="num">${fmtD(x.created_at)}</td></tr>`; }).join('')}</tbody></table></div>`
     : `<div class="empty">아직 만든 설문이 없습니다. ${canEdit ? "[새 설문 만들기]에서 '취업 현황 조사 기본 틀'로 시작해 보세요." : ''}</div>`}</div>
+  ${trash.length ? `<p style="font-size:12.5px;color:var(--sub)"><button class="link" type="button" data-act="sv-trash" style="border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-decoration:underline">휴지통 ${trash.length}건</button> · 삭제한 설문을 복구하거나 완전히 지울 수 있어요</p>` : ''}
   ${legacy.length ? `<p style="font-size:12.5px;color:var(--sub)">이전 참여자 페이지(로그인 방식) 조사 ${legacy.length}건 · <button class="link" type="button" data-act="sv-legacy" style="border:0;background:none;color:var(--accent);cursor:pointer;padding:0;text-decoration:underline">이전 방식 조사 응답 보기</button></p>` : ''}`;
 }
 
+// 휴지통 (18번 SQL): 복구 / 완전 삭제(최고관리자, 응답 0건만)
+function svTrashView(trash){
+  const canEdit = st.user.role !== 'viewer', owner = st.user.role === 'owner';
+  return `<div class="head"><div><h1>설문 휴지통</h1><p>삭제한 설문은 응답 받기가 꺼지고 링크가 열리지 않아요. 받은 응답과 참여자 DB에 반영된 내용은 그대로 남아 있어요.</p></div>
+    <button class="btn ghost" type="button" data-act="sv-trash-back">설문 목록으로</button></div>
+  <div class="panel">${trash.length ? `<div class="tw"><table class="grid"><thead><tr><th>제목</th><th>구분</th><th class="num">응답</th><th>삭제한 날</th><th></th></tr></thead><tbody>
+    ${trash.map(x => `<tr><td class="name">${E(x.title)}</td><td>${x.kind === 'employment' ? '<span class="tag">취업 현황 조사</span>' : '<span class="tag">일반 설문</span>'}</td><td class="num">${fmtNum(x.all_responses || 0)}</td><td class="num">${fmtD(x.deleted_at)}</td>
+      <td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-sv-restore="${x.id}">복구</button>` : ''}
+        ${owner ? (x.all_responses ? `<button class="btn ghost sm" type="button" disabled title="응답이 있는 설문은 기록 보존을 위해 완전히 지울 수 없어요">완전 삭제 불가</button>` : `<button class="btn ghost sm" type="button" data-sv-purge="${x.id}" style="color:var(--bad)">완전 삭제</button>`) : ''}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty">휴지통이 비어 있습니다.</div>'}
+    <p class="dim" style="font-size:12px;margin:10px 0 0">완전 삭제는 최고관리자만, 응답이 한 건도 없는 설문만 할 수 있어요. 응답이 있는 설문은 휴지통에 그대로 보관돼요.</p></div>`;
+}
 function svNewModal(){
   modal(`<h3>새 설문 만들기</h3><p>어떻게 시작할까요? 만든 뒤에도 문항을 자유롭게 추가·수정할 수 있습니다.</p>
     <div style="display:flex;flex-direction:column;gap:8px">
@@ -1823,7 +1840,7 @@ async function svDetailView(){
   return `<div class="head"><div><h1>${E(d.title || '새 설문')}</h1><p><span class="tag" ${sc === 'good' ? 'style="background:var(--good-soft);color:var(--good)"' : ''}>${sl}</span>${c?.version_no ? ` <span class="tag" title="문항 버전">문항 v${c.version_no}</span>` : ''}
       ${c ? ` · 링크 ${fmtNum(c.links)}명 · 열어 봄 ${fmtNum(c.opened)}명 · 응답 ${fmtNum(c.responded)}명${c.links ? ` (${Math.round(c.responded / c.links * 100)}%)` : ''}` : ''}</p></div>
     <span class="toolbar">${c ? `<button class="btn ghost" type="button" data-act="sv-preview">미리보기</button>` : ''}
-      ${c && canEdit ? `<button class="btn ${c.is_open ? 'ghost' : ''}" type="button" data-act="sv-toggle">${c.is_open ? '마감하기' : c.published_at ? '다시 공개하기' : '공개하기'}</button><button class="btn ghost" type="button" data-act="sv-copy">복사해서 새 설문</button>` : ''}
+      ${c && canEdit ? `<button class="btn ${c.is_open ? 'ghost' : ''}" type="button" data-act="sv-toggle">${c.is_open ? '마감하기' : c.published_at ? '다시 공개하기' : '공개하기'}</button><button class="btn ghost" type="button" data-act="sv-copy">복사해서 새 설문</button><button class="btn ghost" type="button" data-act="sv-delete" style="color:var(--bad)">삭제</button>` : ''}
       <button class="btn ghost" type="button" data-act="sv-list">목록으로</button></span></div>
   ${isNew ? '' : `<div class="tabs" role="tablist" style="display:flex;gap:6px;margin-bottom:12px">${tabs.map(([k, l]) => `<button type="button" class="btn ${s.tab === k ? '' : 'ghost'} sm" data-sv-tab="${k}">${l}</button>`).join('')}</div>`}
   ${body}`;
@@ -2100,7 +2117,7 @@ document.addEventListener('click', async ev => {
   if((el = t.closest('[data-sv]'))){ Object.assign(s, {mode:'detail', id:+el.dataset.sv, tab:'answers', cur:null, draft:null, lf:{state:'all', q:''}, lpage:1, apage:1, aq:''}); const row = (st.svRows || []).find(x => x.id === s.id); if(row && !row.responded) s.tab = row.links ? 'links' : 'questions'; return renderMain(); }
   if((el = t.closest('[data-act="sv-new"]'))) return svNewModal();
   if((el = t.closest('[data-sv-start]'))){ const k = el.dataset.svStart; closeModal(); Object.assign(s, {mode:'detail', id:null, cur:null, tab:'questions', draft:{title:k === 'employment' ? `${new Date().getFullYear()}년 ${new Date().getMonth() + 1}월 취업 현황 조사` : '', description:'', kind:k, is_open:false, questions:svTemplate(k)}}); return renderMain(); }
-  if((el = t.closest('[data-act="sv-list"]'))){ Object.assign(s, {mode:'list', id:null, cur:null, draft:null}); return renderMain(); }
+  if((el = t.closest('[data-act="sv-list"]'))){ st.svTrash = false; Object.assign(s, {mode:'list', id:null, cur:null, draft:null}); return renderMain(); }
   if((el = t.closest('[data-sv-tab]'))){ s.tab = el.dataset.svTab; await svRefreshCur(); return renderMain(); }
   if((el = t.closest('[data-act="sv-save"]'))){
     await svRefreshCur(); const c = s.cur; const changed = c && JSON.stringify(svPayload(s.draft).questions) !== JSON.stringify(svPayload(c).questions);
@@ -2117,6 +2134,16 @@ document.addEventListener('click', async ev => {
     toast(next ? (r.open_now ? '설문을 공개했습니다.' : r.opens_at && new Date(r.opens_at) > new Date() ? `${kstDate(r.opens_at)}부터 공개됩니다.` : '마감일이 지나 응답을 받지 않습니다. 마감일을 확인하세요.') : '설문을 마감했습니다.');
     return renderMain();
   }
+  if((el = t.closest('[data-act="sv-trash"]'))){ st.svTrash = true; return renderMain(); }
+  if((el = t.closest('[data-act="sv-trash-back"]'))){ st.svTrash = false; return renderMain(); }
+  if((el = t.closest('[data-act="sv-delete"]'))){
+    const c = s.cur;
+    if(!confirm(`'${c.title}' 설문을 삭제할까요?\n\n· 응답 받기가 꺼지고, 참여자 링크·테스트 링크·미리보기가 더 이상 열리지 않습니다.\n· 이미 받은 응답${c.responded ? ` ${c.responded}건` : ''}과 참여자 DB에 반영된 내용은 그대로 남습니다.\n· 설문 목록 아래 [휴지통]에서 복구할 수 있습니다.`)) return;
+    try{ await store.deleteSurvey(c.id); toast('설문을 휴지통으로 옮겼습니다.'); Object.assign(s, {mode:'list', id:null, cur:null, draft:null}); }catch(e){ toast(e.message); }
+    return renderMain();
+  }
+  if((el = t.closest('[data-sv-restore]'))){ try{ await store.restoreSurvey(+el.dataset.svRestore); toast('설문을 복구했습니다. 응답 받기는 꺼진 상태이니 필요하면 [공개하기]를 눌러 주세요.'); }catch(e){ toast(e.message); } return renderMain(); }
+  if((el = t.closest('[data-sv-purge]'))){ if(!confirm('이 설문을 완전히 지울까요? 문항·링크·테스트 응답이 모두 지워지고 되돌릴 수 없습니다.')) return; try{ await store.purgeSurvey(+el.dataset.svPurge); toast('설문을 완전히 지웠습니다.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-act="sv-copy"]'))){ if(!confirm('이 설문의 문항을 그대로 복사해 새 설문을 만들까요? (링크·응답은 복사되지 않습니다)')) return; try{ const r = await store.copySurvey(s.cur.id); Object.assign(s, {id:r.id, cur:r, draft:JSON.parse(JSON.stringify(r)), tab:'questions'}); toast('복사했습니다. 제목과 기간을 고친 뒤 저장하세요.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-sq-add]'))){ s.draft.questions.splice(s.draft.questions.length - (s.draft.questions.at(-1)?.map === 'consent' ? 1 : 0), 0, svBlankQ(el.dataset.sqAdd)); return renderMain(); }
   if((el = t.closest('[data-sq-del]')) && s.draft.questions[+el.dataset.sqDel]?.type === 'section'){
