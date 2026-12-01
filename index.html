@@ -1896,7 +1896,7 @@ function svPathsHtml(qs){
   return `<div class="ph"><h2>${hasSec ? `분기 경로 ${err ? '' : paths.length + '가지'}` : '조건에 따라 보이는 문항'}</h2><small>저장한 뒤 [테스트] 탭의 테스트 링크나 [미리보기]에서 답을 바꿔 가며 직접 확인할 수 있어요</small></div>
     ${err ? `<div class="err" style="font-size:13px">${E(err)}</div>` : `${hasSec ? `<ol class="svpaths">${paths.map(pth => `<li>${pth.map(E).join(' <span class="dim">→</span> ')}</li>`).join('')}</ol>` : ''}
       ${conds.length ? `${hasSec ? '<p style="font-size:13px;font-weight:600;margin:10px 0 4px">조건에 따라 보이는 문항</p>' : ''}<ul class="svpaths">${conds.map(q => `<li>${nums.get(q.id)}번 '${E(q.title || '(제목 없음)')}' ← ${E(svCondText(qs, q))} 보여요</li>`).join('')}</ul>` : ''}`}
-    <p class="dim" style="font-size:12px;margin:6px 0 0">개인정보 동의 문항은 어느 경우든 맨 끝에 보여요. 건너뛴 섹션이나 조건이 맞지 않아 숨겨진 문항은 응답 대상에서 빠지고, 필수 검사도 하지 않아요.</p>`;
+    <p class="dim" style="font-size:12px;margin:6px 0 0">${hasSec ? '참여자 화면에서는 구글 설문처럼 섹션마다 한 페이지씩 보이고, [다음]을 누르면 고른 답에 따라 다음 섹션으로 넘어가요. ' : ''}개인정보 동의 문항은 어느 경우든 맨 끝에 보여요. 건너뛴 섹션이나 조건이 맞지 않아 숨겨진 문항은 응답 대상에서 빠지고, 필수 검사도 하지 않아요.</p>`;
 }
 let svPathTimer = null;
 function svRefreshPaths(){ clearTimeout(svPathTimer); svPathTimer = setTimeout(() => { const el = $('#sv-paths'); if(el && st.sv.draft){ const h = svPathsHtml(st.sv.draft.questions); el.innerHTML = h; el.hidden = !h; } }, 200); }
@@ -1911,7 +1911,7 @@ function svEditor(d, c){
       <div class="f"><label>섹션 제목</label><input class="input" data-q="${i}" data-k="title" value="${E(q.title)}" maxlength="300" ${dis}></div>
       <div class="f"><label>섹션 설명 (선택)</label><textarea class="textarea" rows="2" data-q="${i}" data-k="help" ${dis}>${E(q.help || '')}</textarea></div>
       <div class="f"><label>이 섹션을 마치면</label><select class="select" data-q="${i}" data-k="after" ${dis}>${svTargetOpts(d.questions, i, q.after)}</select>
-        <small class="dim">섹션 안 문항의 선택지에 이동이 정해져 있으면 그 이동이 먼저 적용돼요.</small></div></div>`;
+        <small class="dim">참여자 화면에서는 섹션마다 한 페이지씩 보여요. 섹션 안 문항의 선택지에 이동이 정해져 있으면 그 이동이 먼저 적용돼요.</small></div></div>`;
     const mapped = !!q.map, fixed = q.map === 'status' || q.map === 'aftercare';
     const optBox = (q.type === 'single' || q.type === 'multi') ? (fixed
       ? `<div class="f"><label>선택지 이름 <small class="dim">(DB 값과 연결되어 있어 이름만 바꿀 수 있습니다)</small></label><div class="svlabels">${q.options.map(o => `<input class="input" data-q="${i}" data-k="label:${o}" value="${E((q.labels || {})[o] || o)}" ${dis}>`).join('')}</div></div>`
