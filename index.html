@@ -311,6 +311,9 @@ table.afm th[scope=row]{text-align:left;font-weight:600;white-space:nowrap}
 .svbranch{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px dashed var(--line-strong)}
 .svbr{display:grid;grid-template-columns:minmax(110px,220px) 16px minmax(0,1fr);gap:8px;align-items:center;font-size:13px}
 .svbr .select{min-height:32px;padding:3px 8px}
+.rt-red{color:#d93025}.rt-orange{color:#e8710a}.rt-gold{color:#b7791f}.rt-green{color:#1e8e3e}.rt-sky{color:#0891b2}.rt-blue{color:#1a5fd0}.rt-navy{color:#1f3a93}.rt-purple{color:#7b3fbf}.rt-pink{color:#d63384}.rt-brown{color:#8b5a2b}.rt-gray{color:#6b7280}.rt-b{font-weight:700}.rt-u{text-decoration:underline;text-underline-offset:3px}
+.rtedit{white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;height:auto}.rtedit.one{min-height:40px}.rtedit.multi{min-height:64px}.rtedit:empty::before{content:attr(data-ph);color:var(--faint)}.rtedit[contenteditable=false]{background:var(--surface-2);cursor:default}
+.svrt .btn.rt-red{color:#d93025}.svrt .btn.rt-orange{color:#e8710a}.svrt .btn.rt-gold{color:#b7791f}.svrt .btn.rt-green{color:#1e8e3e}.svrt .btn.rt-sky{color:#0891b2}.svrt .btn.rt-blue{color:#1a5fd0}.svrt .btn.rt-navy{color:#1f3a93}.svrt .btn.rt-purple{color:#7b3fbf}.svrt .btn.rt-pink{color:#d63384}.svrt .btn.rt-brown{color:#8b5a2b}.svrt .btn.rt-gray{color:#6b7280}
 .svrt{position:sticky;top:8px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 2px 8px rgba(0,0,0,.06);font-size:12.5px}
 .svrt .btn{min-height:28px;padding:2px 10px}
 .svcond{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;background:#f3fbf7;border:1px dashed #9fd8bf}
@@ -1863,7 +1866,8 @@ async function svDetailView(){
    · '하나 고르기' 문항의 goto = {선택지: 이동할 곳}. 섹션 안에서 마지막으로 해당하는 이동이 섹션의 after보다 먼저
    · 이동은 뒤쪽 섹션으로만 (순환 방지). 개인정보 동의 문항은 섹션과 관계없이 항상 맨 끝에 보임 */
 // 글자 꾸미기 기호([빨강]…[/빨강] 등)를 뺀 글 (목록·엑셀·안내 문구용)
-const SV_RT_RE = /\[(빨강|파랑|초록|주황|굵게|밑줄)\]([\s\S]*?)\[\/\1\]/g;
+const SV_RT = {'빨강':'rt-red','주황':'rt-orange','금색':'rt-gold','초록':'rt-green','하늘':'rt-sky','파랑':'rt-blue','남색':'rt-navy','보라':'rt-purple','분홍':'rt-pink','갈색':'rt-brown','회색':'rt-gray','굵게':'rt-b','밑줄':'rt-u'};
+const SV_RT_RE = /\[(빨강|주황|금색|초록|하늘|파랑|남색|보라|분홍|갈색|회색|굵게|밑줄)\]([\s\S]*?)\[\/\1\]/g;
 const svPlain = v => { let t = String(v ?? ''); for(let k = 0; k < 4; k++){ const n = t.replace(SV_RT_RE, '$2'); if(n === t) break; t = n; } return t; };
 const svSecList = qs => qs.map((q, i) => ({q, i})).filter(x => x.q.type === 'section');
 const svOptLabel = (q, o) => o === '__other' ? '기타' : ((q.labels || {})[o] || o);
@@ -1940,8 +1944,8 @@ function svEditor(d, c){
   const qCard = (q, i) => {
     const moves = canEdit ? `<button class="btn ghost sm" type="button" data-sq-move="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="위로">↑</button><button class="btn ghost sm" type="button" data-sq-move="${i}:1" ${i === d.questions.length - 1 ? 'disabled' : ''} aria-label="아래로">↓</button>` : '';
     if(q.type === 'section') return `<div class="svq sec"><div class="svqh"><span class="tag" style="background:var(--accent);color:#fff">섹션 ${nums[i].slice(1)}</span><span style="flex:1"></span>${moves}${canEdit ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
-      <div class="f"><label>섹션 제목</label><input class="input" data-q="${i}" data-k="title" value="${E(q.title)}" maxlength="300" ${dis}></div>
-      <div class="f"><label>섹션 설명 (선택)</label><textarea class="textarea" rows="2" data-q="${i}" data-k="help" ${dis}>${E(q.help || '')}</textarea></div>
+      <div class="f"><label>섹션 제목</label>${svRtField(q.title, `data-q="${i}" data-k="title"`, 'one', 300, !!dis)}</div>
+      <div class="f"><label>섹션 설명 (선택)</label>${svRtField(q.help || '', `data-q="${i}" data-k="help"`, 'multi', 3000, !!dis)}</div>
       <div class="f"><label>이 섹션을 마치면</label><select class="select" data-q="${i}" data-k="after" ${dis}>${svTargetOpts(d.questions, i, q.after)}</select>
         <small class="dim">참여자 화면에서는 섹션마다 한 페이지씩 보여요. 섹션 안 문항의 선택지에 이동이 정해져 있으면 그 이동이 먼저 적용돼요.</small></div></div>`;
     const mapped = !!q.map, fixed = q.map === 'status' || q.map === 'aftercare';
@@ -1967,8 +1971,8 @@ function svEditor(d, c){
     return `<div class="svq ${mapped ? 'map' : ''}">
       <div class="svqh"><b>${nums[i]}.</b> <span class="tag">${SV_TYPES[q.type]}</span>${q.show_if ? '<span class="tag" style="background:#e3f7ef;color:#0d7d60">조건부</span>' : ''}${mapped ? `<span class="tag" style="background:var(--accent-soft);color:var(--accent)">DB 반영 · ${SV_MAPS[q.map]}</span>` : ''}
         <span style="flex:1"></span>${moves}${canEdit && !(q.map === 'consent' || locked) ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
-      <div class="f"><label>문항</label><input class="input" data-q="${i}" data-k="title" value="${E(q.title)}" maxlength="300" ${dis}></div>
-      <div class="f"><label>${q.type === 'consent' ? '동의 안내 문구' : '설명 (선택)'}</label><textarea class="textarea" rows="${q.type === 'consent' ? 5 : 2}" data-q="${i}" data-k="help" ${dis}>${E(q.help || '')}</textarea></div>
+      <div class="f"><label>문항</label>${svRtField(q.title, `data-q="${i}" data-k="title"`, 'one', 300, !!dis)}</div>
+      <div class="f"><label>${q.type === 'consent' ? '동의 안내 문구' : '설명 (선택)'}</label>${svRtField(q.help || '', `data-q="${i}" data-k="help"`, 'multi', 3000, !!dis, q.type === 'consent' ? 'min-height:120px' : '')}</div>
       ${optBox}${brBox}${scaleBox}${condBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
       <div class="svrow">${q.type !== 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="required" ${q.required ? 'checked' : ''} ${dis}><span>필수</span></label>` : ''}
         ${['single','multi','short','long'].includes(q.type) ? `<label class="mchk" title="참여자에게 등록된 휴대전화·이메일을 일부 가려서(010-****-5678) 이 문항 안에 보여 줍니다"><input type="checkbox" data-q="${i}" data-k="show_me" ${q.show_me === true || (q.show_me !== false && !d.questions.some(x => x.show_me === true) && d.questions.some(c => c.type === 'contact' && c.show_if && c.show_if.q === q.id)) ? 'checked' : ''} ${dis}><span>등록된 연락처 함께 보여 주기</span></label>` : ''}
@@ -1981,18 +1985,17 @@ function svEditor(d, c){
   <div class="panel"><div class="ph"><h2>기본 정보</h2>${(c?.versions || []).length > 1 ? `<small>문항 버전 ${c.versions.map(v => `v${v.version_no}(응답 ${fmtNum(v.responses)})`).join(' · ')}</small>` : ''}</div>
     <div class="svgrid">
       <div class="f" style="grid-column:1/-1"><label for="sv-title">설문 제목</label><input class="input" id="sv-title" data-svf="title" value="${E(d.title || '')}" maxlength="120" placeholder="예: 2026년 12월 취업 현황 조사" ${dis}></div>
-      <div class="f" style="grid-column:1/-1"><label for="sv-desc">첫 화면 안내 문구 (선택)</label><textarea class="textarea" id="sv-desc" rows="3" data-svf="description" placeholder="예: 3분 정도 걸립니다. 응답해 주시면 맞춤 서비스를 안내해 드립니다." ${dis}>${E(d.description || '')}</textarea></div>
+      <div class="f" style="grid-column:1/-1"><label>첫 화면 안내 문구 (선택)</label>${svRtField(d.description || '', 'id="sv-desc" data-svf="description"', 'multi', 2000, !!dis, 'min-height:80px', '예: 3분 정도 걸립니다. 응답해 주시면 맞춤 서비스를 안내해 드립니다.')}</div>
       <div class="f"><label for="sv-open">시작일 <small class="dim">비우면 응답 받기를 켜는 즉시</small></label><input class="input" type="date" id="sv-open" data-svf="opens" value="${kstDate(d.opens_at)}" ${dis}></div>
       <div class="f"><label for="sv-close">마감일 <small class="dim">그날 밤 11:59까지</small></label><input class="input" type="date" id="sv-close" data-svf="closes" value="${kstDate(d.closes_at)}" ${dis}></div>
       <div class="f"><label for="sv-kind">구분</label><select class="select" id="sv-kind" data-svf="kind" ${dis}><option value="employment" ${d.kind === 'employment' ? 'selected' : ''}>취업 현황 조사</option><option value="custom" ${d.kind !== 'employment' ? 'selected' : ''}>일반 설문</option></select></div>
     </div></div>
   <div class="panel"><div class="ph"><h2>문항 ${qn}개${sn ? ` · 섹션 ${sn}개` : ''}</h2><small>'DB 반영' 문항의 응답은 참여자 DB에 바로 반영되고, 나머지는 응답 기록으로 저장됩니다</small></div>
     ${canEdit ? `<div class="svrt" role="toolbar" aria-label="글자 꾸미기"><b>글자 꾸미기</b>
-      <button type="button" class="btn ghost sm" data-rt="빨강" style="color:#d93025">빨강</button><button type="button" class="btn ghost sm" data-rt="파랑" style="color:#1a5fd0">파랑</button>
-      <button type="button" class="btn ghost sm" data-rt="초록" style="color:#1e8e3e">초록</button><button type="button" class="btn ghost sm" data-rt="주황" style="color:#e8710a">주황</button>
+      ${Object.entries(SV_RT).filter(([k]) => k !== '굵게' && k !== '밑줄').map(([k, c]) => `<button type="button" class="btn ghost sm ${c}" data-rt="${k}"><span style="display:inline-block;width:10px;height:10px;border-radius:99px;background:currentColor;margin-right:4px;vertical-align:-1px"></span>${k}</button>`).join('')}
       <button type="button" class="btn ghost sm" data-rt="굵게" style="font-weight:800">굵게</button><button type="button" class="btn ghost sm" data-rt="밑줄" style="text-decoration:underline">밑줄</button>
       <button type="button" class="btn ghost sm" data-rt="clear">꾸밈 지우기</button>
-      <span class="dim">문항 제목·설명(안내 문구 포함)에서 글자를 드래그해 고른 뒤 누르세요. 색은 [미리보기]나 테스트 링크에서 보여요.</span></div>` : ''}
+      <span class="dim">문항 제목·설명·안내 문구에서 글자를 드래그해 고른 뒤 누르면 바로 바뀌어요. [꾸밈 지우기]는 선택한 칸의 꾸밈을 모두 지워요.</span></div>` : ''}
     <div style="display:flex;flex-direction:column;gap:10px">${d.questions.map(qCard).join('')}</div>
     ${canEdit && !locked ? `<div class="svadd"><span class="dim" style="font-size:12.5px">추가</span><button class="btn ghost sm" type="button" data-sq-add="section" title="문항을 섹션으로 나누고, 답에 따라 다른 섹션으로 보낼 수 있어요">+ 섹션</button>${['single','multi','short','long','scale','date'].map(t => `<button class="btn ghost sm" type="button" data-sq-add="${t}">+ ${SV_TYPES[t]}</button>`).join('')}
       ${addable.length ? `<select class="select" data-sq-addmap style="min-height:32px;padding:3px 8px"><option value="">+ DB 반영 문항</option>${addable.map(m => `<option value="${m}">${SV_MAPS[m]}</option>`).join('')}</select>` : ''}</div>` : ''}
@@ -2206,7 +2209,8 @@ document.addEventListener('click', async ev => {
 });
 document.addEventListener('input', ev => {
   if(st.view !== 'surveys' || !st.sv.draft) return;
-  const t = ev.target, d = st.sv.draft;
+  const t0 = ev.target, d = st.sv.draft;
+  const t = t0.classList?.contains('rtedit') ? {dataset:t0.dataset, value:svRtSerialize(t0, t0.dataset.one === '1')} : t0;
   if(t.dataset.svf){ const k = t.dataset.svf; if(k === 'opens') d._opens = t.value; else if(k === 'closes') d._closes = t.value; else d[k] = t.value; if(k === 'title'){ const h = $('#main .head h1'); if(h) h.textContent = t.value || '새 설문'; } return; }
   if(t.dataset.q !== undefined){
     const q = d.questions[+t.dataset.q], k = t.dataset.k;
@@ -2232,22 +2236,52 @@ document.addEventListener('change', ev => {
   if(t.id === 'sv-aver'){ st.sv.aver = t.value; st.sv.apage = 1; return renderMain(); }
   if(t.closest('form')?.id === 'svtarget'){ st.sv.target[t.name] = t.value; if(t.name === 'year') st.sv.target.biz = 'all'; return renderMain(); }
 });
-// 글자 꾸미기: 마지막으로 누른 문항 제목·설명 칸의 선택한 글자를 [빨강]…[/빨강] 처럼 감쌈 (설문 화면에서 색으로 보임)
+// 글자 꾸미기: 문항 제목·설명·안내 문구는 '바로 보이는 편집 칸'(contenteditable). 저장은 [빨강]…[/빨강] 같은 기호 글로 함
+function svRtHtml(v){ let h = E(v); for(let k = 0; k < 4; k++){ const n = h.replace(SV_RT_RE, (m, nm, t) => `<span class="${SV_RT[nm]}" data-rt="${nm}">${t}</span>`); if(n === h) break; h = n; } return h; }
+function svRtField(v, attrs, kind, max, disabled, style, ph){
+  return `<div class="input rtedit ${kind}" ${attrs} data-max="${max}" ${kind === 'one' ? 'data-one="1"' : ''} contenteditable="${disabled ? 'false' : 'true'}" role="textbox" ${kind === 'one' ? '' : 'aria-multiline="true"'} ${ph ? `data-ph="${E(ph)}"` : ''} style="${style || ''}" spellcheck="false">${svRtHtml(v)}</div>`;
+}
+function svRtSerialize(el, one){
+  const walk = n => { let s = ''; for(const c of n.childNodes){
+    if(c.nodeType === 3) s += c.nodeValue;
+    else if(c.nodeType === 1){
+      if(c.tagName === 'BR') s += '\n';
+      else if(c.dataset?.rt && SV_RT[c.dataset.rt]){ const inner = walk(c); if(inner) s += `[${c.dataset.rt}]${inner}[/${c.dataset.rt}]`; }
+      else if(c.tagName === 'DIV' || c.tagName === 'P'){ if(s && !s.endsWith('\n')) s += '\n'; s += walk(c); }
+      else s += walk(c);
+    } } return s; };
+  let s = walk(el).replace(/ /g, ' ');
+  if(one) s = s.replace(/\n+/g, ' ');
+  return s;
+}
 let svRtTarget = null;
-document.addEventListener('focusin', ev => { const t = ev.target; if(st.view === 'surveys' && t.matches?.('[data-q][data-k="title"], [data-q][data-k="help"], #sv-desc')) svRtTarget = t; });
+document.addEventListener('focusin', ev => { const t = ev.target; if(st.view === 'surveys' && t.classList?.contains('rtedit')) svRtTarget = t; });
+document.addEventListener('keydown', ev => {
+  const t = ev.target; if(!t.classList?.contains('rtedit') || ev.key !== 'Enter' || ev.isComposing) return;
+  ev.preventDefault(); if(t.dataset.one !== '1') document.execCommand('insertText', false, '\n');
+});
+document.addEventListener('paste', ev => {
+  const t = ev.target.closest?.('.rtedit'); if(!t) return;
+  ev.preventDefault(); let txt = (ev.clipboardData || window.clipboardData).getData('text/plain') || '';
+  if(t.dataset.one === '1') txt = txt.replace(/\s*\n\s*/g, ' ');
+  document.execCommand('insertText', false, txt);
+});
 document.addEventListener('mousedown', ev => {
   const b = ev.target.closest?.('[data-rt]'); if(!b || st.view !== 'surveys') return;
   ev.preventDefault();
-  const el = svRtTarget; if(!el || !document.body.contains(el)) return toast('먼저 꾸밀 문항 제목이나 설명 칸의 글자를 선택하세요.');
-  const k = b.dataset.rt, v = el.value;
-  if(k === 'clear'){ el.value = svPlain(v); }
+  const el = svRtTarget; if(!el || !document.body.contains(el) || el.getAttribute('contenteditable') !== 'true') return toast('먼저 꾸밀 문항 제목이나 설명 칸의 글자를 선택하세요.');
+  const k = b.dataset.rt, before = el.innerHTML, max = +el.dataset.max || 0;
+  if(k === 'clear') el.innerHTML = E(svPlain(svRtSerialize(el, el.dataset.one === '1')));
   else {
-    const a = el.selectionStart, z = el.selectionEnd;
-    if(a === z) return toast('꾸밀 글자를 먼저 드래그해서 선택하세요.');
-    const o = `[${k}]`, c = `[/${k}]`, nv = v.slice(0, a) + o + v.slice(a, z) + c + v.slice(z);
-    if(el.maxLength > 0 && nv.length > el.maxLength) return toast('글자 수 제한을 넘어 꾸밀 수 없습니다.');
-    el.value = nv; el.focus(); el.setSelectionRange(a + o.length, z + o.length);
+    const sel = getSelection(); const r = sel.rangeCount ? sel.getRangeAt(0) : null;
+    if(!r || r.collapsed || !el.contains(r.commonAncestorContainer)) return toast('꾸밀 글자를 먼저 드래그해서 선택하세요.');
+    const span = document.createElement('span'); span.dataset.rt = k; span.className = SV_RT[k];
+    span.appendChild(r.extractContents()); r.insertNode(span);
+    span.querySelectorAll('span[data-rt]').forEach(x => { if(!x.textContent) x.remove(); });
+    sel.removeAllRanges(); const nr = document.createRange(); nr.selectNodeContents(span); sel.addRange(nr);
+    if(max && svRtSerialize(el, el.dataset.one === '1').length > max){ el.innerHTML = before; return toast('글자 수 제한을 넘어 꾸밀 수 없습니다.'); }
   }
+  el.querySelectorAll('span[data-rt]').forEach(x => { if(!x.textContent) x.remove(); });
   el.dispatchEvent(new Event('input', {bubbles:true}));
 });
 async function handleSurveyForm(f, fd){
