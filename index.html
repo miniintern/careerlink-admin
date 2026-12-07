@@ -311,6 +311,8 @@ table.afm th[scope=row]{text-align:left;font-weight:600;white-space:nowrap}
 .svbranch{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px dashed var(--line-strong)}
 .svbr{display:grid;grid-template-columns:minmax(110px,220px) 16px minmax(0,1fr);gap:8px;align-items:center;font-size:13px}
 .svbr .select{min-height:32px;padding:3px 8px}
+.svrt{position:sticky;top:8px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin-bottom:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 2px 8px rgba(0,0,0,.06);font-size:12.5px}
+.svrt .btn{min-height:28px;padding:2px 10px}
 .svcond{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;background:#f3fbf7;border:1px dashed #9fd8bf}
 .svcond .opts{display:flex;flex-wrap:wrap;gap:6px 14px}
 .svpaths{margin:0;padding-left:20px;font-size:13px;line-height:1.9}
@@ -1860,20 +1862,23 @@ async function svDetailView(){
    · 섹션 = 문항 목록 사이에 넣는 'section' 항목. 섹션을 마치면 after(다음 순서 / 뒤쪽 섹션 / 제출)로 이동
    · '하나 고르기' 문항의 goto = {선택지: 이동할 곳}. 섹션 안에서 마지막으로 해당하는 이동이 섹션의 after보다 먼저
    · 이동은 뒤쪽 섹션으로만 (순환 방지). 개인정보 동의 문항은 섹션과 관계없이 항상 맨 끝에 보임 */
+// 글자 꾸미기 기호([빨강]…[/빨강] 등)를 뺀 글 (목록·엑셀·안내 문구용)
+const SV_RT_RE = /\[(빨강|파랑|초록|주황|굵게|밑줄)\]([\s\S]*?)\[\/\1\]/g;
+const svPlain = v => { let t = String(v ?? ''); for(let k = 0; k < 4; k++){ const n = t.replace(SV_RT_RE, '$2'); if(n === t) break; t = n; } return t; };
 const svSecList = qs => qs.map((q, i) => ({q, i})).filter(x => x.q.type === 'section');
 const svOptLabel = (q, o) => o === '__other' ? '기타' : ((q.labels || {})[o] || o);
 function svTargetOpts(qs, i, cur){
   const later = svSecList(qs).filter(x => x.i > i);
-  return `<option value="next" ${!cur || cur === 'next' ? 'selected' : ''}>다음 순서대로</option>${later.map(x => `<option value="${E(x.q.id)}" ${cur === x.q.id ? 'selected' : ''}>섹션: ${E(x.q.title || '(제목 없음)')}</option>`).join('')}<option value="submit" ${cur === 'submit' ? 'selected' : ''}>설문 끝내기 (제출)</option>`;
+  return `<option value="next" ${!cur || cur === 'next' ? 'selected' : ''}>다음 순서대로</option>${later.map(x => `<option value="${E(x.q.id)}" ${cur === x.q.id ? 'selected' : ''}>섹션: ${E(svPlain(x.q.title) || '(제목 없음)')}</option>`).join('')}<option value="submit" ${cur === 'submit' ? 'selected' : ''}>설문 끝내기 (제출)</option>`;
 }
 function svCheckBranch(qs){
   const pos = Object.fromEntries(svSecList(qs).map(x => [x.q.id, x.i]));
   for(const [i, q] of qs.entries()){
     const chk = (t, where) => !t || t === 'next' || t === 'submit' ? '' : pos[t] == null ? `${where}: 이동할 섹션이 없어요. 다시 골라 주세요.` : pos[t] <= i ? `${where}: 앞쪽 섹션으로는 이동할 수 없어요 (순환 방지). 뒤쪽 섹션을 골라 주세요.` : '';
-    if(q.type === 'section'){ const e = chk(q.after, `섹션 '${q.title}'을 마친 뒤 이동`); if(e) return e; }
-    if(q.goto) for(const [k, t] of Object.entries(q.goto)){ const e = chk(t, `'${q.title}'의 선택지 '${svOptLabel(q, k)}'`); if(e) return e; }
+    if(q.type === 'section'){ const e = chk(q.after, `섹션 '${svPlain(q.title)}'을 마친 뒤 이동`); if(e) return e; }
+    if(q.goto) for(const [k, t] of Object.entries(q.goto)){ const e = chk(t, `'${svPlain(q.title)}'의 선택지 '${svOptLabel(q, k)}'`); if(e) return e; }
     if(q.show_if){
-      const j = qs.findIndex(x => x.id === q.show_if.q), r = qs[j], w = `'${q.title || '(제목 없음)'}'의 보이기 조건`;
+      const j = qs.findIndex(x => x.id === q.show_if.q), r = qs[j], w = `'${svPlain(q.title) || '(제목 없음)'}'의 보이기 조건`;
       if(!r) return `${w}: 기준 문항이 없어요. 다시 골라 주세요.`;
       if(j >= i) return `${w}: 이 문항보다 앞에 있는 문항만 기준으로 정할 수 있어요. 순서를 확인해 주세요.`;
       if(r.type !== 'single' && r.type !== 'multi') return `${w}: 기준은 하나 고르기·여러 개 고르기 문항만 돼요.`;
@@ -1889,7 +1894,7 @@ const svCondRefs = (qs, i) => qs.slice(0, i).filter(x => x.type === 'single' || 
 function svCondText(qs, q){
   const r = qs.find(x => x.id === q.show_if?.q); if(!r) return '';
   const n = qs.filter(x => x.type !== 'section').indexOf(r) + 1;
-  return `${n}번 '${r.title}'의 답이 ${(q.show_if.in || []).map(o => `'${svOptLabel(r, o)}'`).join(', ') || '(선택지 없음)'}${(q.show_if.in || []).length > 1 ? ' 중 하나' : ''}일 때`;
+  return `${n}번 '${svPlain(r.title)}'의 답이 ${(q.show_if.in || []).map(o => `'${svOptLabel(r, o)}'`).join(', ') || '(선택지 없음)'}${(q.show_if.in || []).length > 1 ? ' 중 하나' : ''}일 때`;
 }
 // 가능한 모든 경로 (섹션마다 마지막 분기 문항의 선택지별로 갈라짐, 최대 40개)
 function svPathsList(qs){
@@ -1900,7 +1905,7 @@ function svPathsList(qs){
   const walk = (i, trail, depth) => {
     if(out.length >= 40) return;
     if(i >= secs.length || depth > 60){ out.push(trail.concat('제출')); return; }
-    const sec = secs[i], name = sec.head ? sec.head.title || '(제목 없음)' : (sec.items.length ? '처음' : null);
+    const sec = secs[i], name = sec.head ? svPlain(sec.head.title) || '(제목 없음)' : (sec.items.length ? '처음' : null);
     const go = (target, label) => {
       const t2 = name ? trail.concat(label ? `${name} [${label}]` : name) : trail;
       if(target === 'submit') return out.push(t2.concat('제출'));
@@ -1911,7 +1916,7 @@ function svPathsList(qs){
     if(!bq) return go(sec.after || 'next', '');
     const groups = new Map();
     [...bq.options, ...(bq.other ? ['__other'] : [])].forEach(o => { const tg = bq.goto[o] && bq.goto[o] !== 'next' ? bq.goto[o] : (sec.after || 'next'); if(!groups.has(tg)) groups.set(tg, []); groups.get(tg).push(svOptLabel(bq, o)); });
-    for(const [tg, labs] of groups) go(tg, `${bq.title}: ${labs.join(', ')}`);
+    for(const [tg, labs] of groups) go(tg, `${svPlain(bq.title)}: ${labs.join(', ')}`);
   };
   walk(0, [], 0); return out;
 }
@@ -1922,7 +1927,7 @@ function svPathsHtml(qs){
   const nums = new Map(qs.filter(x => x.type !== 'section').map((x, k) => [x.id, k + 1]));
   return `<div class="ph"><h2>${hasSec ? `분기 경로 ${err ? '' : paths.length + '가지'}` : '조건에 따라 보이는 문항'}</h2><small>저장한 뒤 [테스트] 탭의 테스트 링크나 [미리보기]에서 답을 바꿔 가며 직접 확인할 수 있어요</small></div>
     ${err ? `<div class="err" style="font-size:13px">${E(err)}</div>` : `${hasSec ? `<ol class="svpaths">${paths.map(pth => `<li>${pth.map(E).join(' <span class="dim">→</span> ')}</li>`).join('')}</ol>` : ''}
-      ${conds.length ? `${hasSec ? '<p style="font-size:13px;font-weight:600;margin:10px 0 4px">조건에 따라 보이는 문항</p>' : ''}<ul class="svpaths">${conds.map(q => `<li>${nums.get(q.id)}번 '${E(q.title || '(제목 없음)')}' ← ${E(svCondText(qs, q))} 보여요</li>`).join('')}</ul>` : ''}`}
+      ${conds.length ? `${hasSec ? '<p style="font-size:13px;font-weight:600;margin:10px 0 4px">조건에 따라 보이는 문항</p>' : ''}<ul class="svpaths">${conds.map(q => `<li>${nums.get(q.id)}번 '${E(svPlain(q.title) || '(제목 없음)')}' ← ${E(svCondText(qs, q))} 보여요</li>`).join('')}</ul>` : ''}`}
     <p class="dim" style="font-size:12px;margin:6px 0 0">${hasSec ? '참여자 화면에서는 구글 설문처럼 섹션마다 한 페이지씩 보이고, [다음]을 누르면 고른 답에 따라 다음 섹션으로 넘어가요. ' : ''}개인정보 동의 문항은 어느 경우든 맨 끝에 보여요. 건너뛴 섹션이나 조건이 맞지 않아 숨겨진 문항은 응답 대상에서 빠지고, 필수 검사도 하지 않아요.</p>`;
 }
 let svPathTimer = null;
@@ -1954,7 +1959,7 @@ function svEditor(d, c){
     const refs = svCondRefs(d.questions, i), ref = q.show_if ? d.questions.find(x => x.id === q.show_if.q) : null;
     const refOk = ref && refs.includes(ref);
     const condBox = q.type === 'consent' || (!refs.length && !q.show_if) ? '' : `<div class="svrow"><label class="mchk"><input type="checkbox" data-q="${i}" data-k="cond" ${q.show_if ? 'checked' : ''} ${dis}><span>앞 문항의 답에 따라 이 문항 보이기</span></label>${!q.show_if ? '<small class="dim">예: 1번에서 \'예\'를 고른 사람에게만 보여 주기 (섹션을 만들지 않아도 돼요)</small>' : ''}</div>
-      ${q.show_if ? `<div class="svcond"><label class="svbr" style="grid-template-columns:minmax(80px,120px) minmax(0,1fr)"><span>기준 문항</span><select class="select" data-q="${i}" data-k="cond_q" ${dis}>${refOk ? '' : '<option value="" selected>(다시 골라 주세요)</option>'}${refs.map(r => `<option value="${E(r.id)}" ${refOk && r.id === ref.id ? 'selected' : ''}>${nums[d.questions.indexOf(r)]}. ${E(r.title || '(제목 없음)')}</option>`).join('')}</select></label>
+      ${q.show_if ? `<div class="svcond"><label class="svbr" style="grid-template-columns:minmax(80px,120px) minmax(0,1fr)"><span>기준 문항</span><select class="select" data-q="${i}" data-k="cond_q" ${dis}>${refOk ? '' : '<option value="" selected>(다시 골라 주세요)</option>'}${refs.map(r => `<option value="${E(r.id)}" ${refOk && r.id === ref.id ? 'selected' : ''}>${nums[d.questions.indexOf(r)]}. ${E(svPlain(r.title) || '(제목 없음)')}</option>`).join('')}</select></label>
         ${refOk ? `<div style="font-size:13px">이 답을 고르면 보여요 <small class="dim">(여러 개 고르면 그중 하나만 맞아도 보여요)</small></div><div class="opts">${svCondOpts(ref).map(o => `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="cond_in:${E(o)}" ${(q.show_if.in || []).includes(o) ? 'checked' : ''} ${dis}><span>${E(svOptLabel(ref, o))}</span></label>`).join('')}</div>`
           : `<p class="dim" style="font-size:12px;margin:0">${refs.length ? '기준 문항을 골라 주세요. 기준 문항은 이 문항보다 앞에 있어야 해요.' : '이 문항 앞에 하나 고르기·여러 개 고르기 문항이 없어요. 문항 순서를 확인해 주세요.'}</p>`}</div>` : ''}`;
     const fixedNote = {employment:'회사·기관명, 직무, 고용형태, 입사일, 근무지역을 묻습니다. 현재 상태가 재직·창업일 때만 보입니다.', contact:'휴대전화와 이메일을 묻습니다. 적은 경우에만 참여자 정보가 바뀝니다.',
@@ -1982,6 +1987,12 @@ function svEditor(d, c){
       <div class="f"><label for="sv-kind">구분</label><select class="select" id="sv-kind" data-svf="kind" ${dis}><option value="employment" ${d.kind === 'employment' ? 'selected' : ''}>취업 현황 조사</option><option value="custom" ${d.kind !== 'employment' ? 'selected' : ''}>일반 설문</option></select></div>
     </div></div>
   <div class="panel"><div class="ph"><h2>문항 ${qn}개${sn ? ` · 섹션 ${sn}개` : ''}</h2><small>'DB 반영' 문항의 응답은 참여자 DB에 바로 반영되고, 나머지는 응답 기록으로 저장됩니다</small></div>
+    ${canEdit ? `<div class="svrt" role="toolbar" aria-label="글자 꾸미기"><b>글자 꾸미기</b>
+      <button type="button" class="btn ghost sm" data-rt="빨강" style="color:#d93025">빨강</button><button type="button" class="btn ghost sm" data-rt="파랑" style="color:#1a5fd0">파랑</button>
+      <button type="button" class="btn ghost sm" data-rt="초록" style="color:#1e8e3e">초록</button><button type="button" class="btn ghost sm" data-rt="주황" style="color:#e8710a">주황</button>
+      <button type="button" class="btn ghost sm" data-rt="굵게" style="font-weight:800">굵게</button><button type="button" class="btn ghost sm" data-rt="밑줄" style="text-decoration:underline">밑줄</button>
+      <button type="button" class="btn ghost sm" data-rt="clear">꾸밈 지우기</button>
+      <span class="dim">문항 제목·설명(안내 문구 포함)에서 글자를 드래그해 고른 뒤 누르세요. 색은 [미리보기]나 테스트 링크에서 보여요.</span></div>` : ''}
     <div style="display:flex;flex-direction:column;gap:10px">${d.questions.map(qCard).join('')}</div>
     ${canEdit && !locked ? `<div class="svadd"><span class="dim" style="font-size:12.5px">추가</span><button class="btn ghost sm" type="button" data-sq-add="section" title="문항을 섹션으로 나누고, 답에 따라 다른 섹션으로 보낼 수 있어요">+ 섹션</button>${['single','multi','short','long','scale','date'].map(t => `<button class="btn ghost sm" type="button" data-sq-add="${t}">+ ${SV_TYPES[t]}</button>`).join('')}
       ${addable.length ? `<select class="select" data-sq-addmap style="min-height:32px;padding:3px 8px"><option value="">+ DB 반영 문항</option>${addable.map(m => `<option value="${m}">${SV_MAPS[m]}</option>`).join('')}</select>` : ''}</div>` : ''}
@@ -2034,7 +2045,7 @@ async function svAnswersTab(c){
       ${vers.length > 1 ? `<select class="select" name="ver" id="sv-aver" aria-label="문항 버전"><option value="">모든 버전</option>${vers.map(v => `<option value="${v.id}" ${String(s.aver) === String(v.id) ? 'selected' : ''}>v${v.version_no} 응답 (${fmtNum(v.responses)})</option>`).join('')}</select>` : ''}
       <button class="btn ghost sm" type="submit">검색</button></form>
     ${vers.length > 1 ? '<p class="dim" style="font-size:12px;margin:6px 0 0">각 응답은 제출 당시 버전의 문항으로 보여 줍니다. 아래 표의 열 제목은 지금 문항(최신 버전) 기준이에요.</p>' : ''}
-    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>제출</th>${vers.length > 1 ? '<th>버전</th>' : ''}${qs.map(q => `<th>${E(q.title.length > 14 ? q.title.slice(0, 14) + '…' : q.title)}</th>`).join('')}<th>DB 반영</th></tr></thead><tbody>
+    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>제출</th>${vers.length > 1 ? '<th>버전</th>' : ''}${qs.map(q => `<th>${E(svPlain(q.title).length > 14 ? svPlain(q.title).slice(0, 14) + '…' : svPlain(q.title))}</th>`).join('')}<th>DB 반영</th></tr></thead><tbody>
       ${r.rows.map((x, i) => `<tr data-sva="${i}"><td class="code">${E(x.code || '')}</td><td class="name">${E(x.name || '')}</td><td class="num">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` <span class="dim">(${x.version_no}번째)</span>` : ''}</td>
         ${vers.length > 1 ? `<td><span class="tag">v${x.vno || '?'}</span></td>` : ''}${qs.map(q => `<td>${cell(x, q)}</td>`).join('')}<td>${(x.applied_diff || []).length ? E(diffShort(x.applied_diff)) : '<span class="dim">변경 없음</span>'}</td></tr>`).join('')}</tbody></table></div>
       ${pager(r.total, s.apage, 50, 'data-sva-page', '건')}` : '<div class="empty">아직 응답이 없습니다.</div>'}</div>`;
@@ -2054,7 +2065,7 @@ async function svTestsTab(c){
       : `<div class="empty">아직 테스트 링크가 없습니다.${canEdit ? ' 위에서 [테스트 링크 만들기]를 누르세요.' : ''}</div>`}
     <p class="dim" style="font-size:12px;margin:10px 0 0">테스트 링크로 낸 응답은 <b>참여자 DB에 반영되지 않고</b>, 응답 수·응답률·응답 엑셀에도 들어가지 않아요. 화면에는 가상의 연락처(010-****-0000)가 보여요.<br>링크 주소: ${E(base)}?t=…</p></div>
   <div class="panel"><div class="ph"><h2>테스트 응답 ${fmtNum(r.total)}건</h2>${canEdit && r.total ? '<span class="toolbar"><button class="btn ghost sm" type="button" data-act="svt-clear">테스트 응답 모두 지우기</button></span>' : ''}</div>
-    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>링크 이름</th><th>제출</th>${qs.map(q => `<th>${E(q.title.length > 14 ? q.title.slice(0, 14) + '…' : q.title)}</th>`).join('')}</tr></thead><tbody>
+    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>링크 이름</th><th>제출</th>${qs.map(q => `<th>${E(svPlain(q.title).length > 14 ? svPlain(q.title).slice(0, 14) + '…' : svPlain(q.title))}</th>`).join('')}</tr></thead><tbody>
       ${r.rows.map((x, i) => `<tr data-svt="${i}"><td class="name">${E(x.label)}</td><td class="num">${fmtDT(x.submitted_at)}</td>${qs.map(q => `<td>${cell(x, q)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
       ${r.total > r.rows.length ? `<p class="dim" style="font-size:12px">최근 ${r.rows.length}건만 보여요.</p>` : ''}` : '<div class="empty">아직 테스트 응답이 없습니다. 테스트 링크를 열어 응답해 보세요.</div>'}</div>`;
 }
@@ -2063,7 +2074,7 @@ function svAnswerModal(x){
   modal(`<h3>${E(x.name || '')} 응답 <span class="dim" style="font-size:13px">${fmtDT(x.submitted_at)}${x.version_no > 1 ? ` · ${x.version_no}번째 제출` : ''}${vno ? ` · 문항 v${vno}` : ''}</span></h3>
     ${vno && vno !== c.version_no ? `<p style="font-size:12.5px;margin:0;color:var(--sub)">이 응답은 v${vno} 문항으로 제출되어, 당시 문항 그대로 보여 줍니다. (지금 문항은 v${c.version_no})</p>` : ''}
     <dl style="display:grid;grid-template-columns:minmax(90px,auto) 1fr;gap:6px 14px;margin:0;font-size:13px;max-height:55vh;overflow:auto">
-    ${qsv.map(q => q.type === 'section' ? `<dt style="grid-column:1/-1;margin-top:6px;font-weight:600;color:var(--accent)">섹션 · ${E(q.title)}</dt>` : x.path && !x.path.includes(q.id) ? `<dt style="color:var(--faint)">${E(q.title)}</dt><dd style="margin:0" class="dim">해당 없음 (답에 따라 건너뜀)</dd>` : `<dt style="color:var(--sub)">${E(q.title)}</dt><dd style="margin:0;white-space:pre-line">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
+    ${qsv.map(q => q.type === 'section' ? `<dt style="grid-column:1/-1;margin-top:6px;font-weight:600;color:var(--accent)">섹션 · ${E(svPlain(q.title))}</dt>` : x.path && !x.path.includes(q.id) ? `<dt style="color:var(--faint)">${E(svPlain(q.title))}</dt><dd style="margin:0" class="dim">해당 없음 (답에 따라 건너뜀)</dd>` : `<dt style="color:var(--sub)">${E(svPlain(q.title))}</dt><dd style="margin:0;white-space:pre-line">${E(svAnswerText(q, (x.a || {})[q.id])) || '<span class="dim">-</span>'}</dd>`).join('')}</dl>
     ${(x.applied_diff || []).length ? `<div style="font-size:12.5px"><b>참여자 DB에 반영된 항목</b><ul style="margin:4px 0 0;padding-left:18px">${x.applied_diff.map(d => `<li>${DIFF_LABEL[d.field] || d.field}: ${E(diffVal(d.field, d.old))} → ${E(diffVal(d.field, d.new))}</li>`).join('')}</ul></div>` : ''}
     ${x.test ? '<p style="font-size:12.5px;margin:0;color:var(--sub)">테스트 응답이라 참여자 DB에는 반영되지 않았어요.</p>' : ''}
     <div class="acts">${x.pid ? `<button class="btn ghost" type="button" data-sva-open="${x.pid}">참여자 상세정보</button>` : ''}<button class="btn" type="button" data-act="modal-close">닫기</button></div>`);
@@ -2083,8 +2094,8 @@ async function svExportAnswers(){
   const c = st.sv.cur, out = [];
   for(let page = 1; ; page++){ const r = await store.surveyAnswers(c.id, {}, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
   // 열 = 지금 문항 순서 + 예전 버전에만 있던 문항(제목 뒤에 버전 표시). 각 칸은 그 응답의 버전 문항으로 풀어 씀
-  const cols = c.questions.filter(q => q.type !== 'section').map((q, i) => ({id:q.id, head:`${i + 1}. ${q.title}`.slice(0, 80)}));
-  (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(q.type !== 'section' && !cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${q.title}`.slice(0, 80)}); }));
+  const cols = c.questions.filter(q => q.type !== 'section').map((q, i) => ({id:q.id, head:`${i + 1}. ${svPlain(q.title)}`.slice(0, 80)}));
+  (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(q.type !== 'section' && !cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${svPlain(q.title)}`.slice(0, 80)}); }));
   const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''};
     const qsv = svQsFor(c, x.vid);
     cols.forEach(col => { const q = qsv.find(y => y.id === col.id); o[col.head] = !q ? '' : x.path && !x.path.includes(col.id) ? '해당 없음' : svAnswerText(q, (x.a || {})[col.id]); });
@@ -2221,6 +2232,24 @@ document.addEventListener('change', ev => {
   if(t.id === 'sv-aver'){ st.sv.aver = t.value; st.sv.apage = 1; return renderMain(); }
   if(t.closest('form')?.id === 'svtarget'){ st.sv.target[t.name] = t.value; if(t.name === 'year') st.sv.target.biz = 'all'; return renderMain(); }
 });
+// 글자 꾸미기: 마지막으로 누른 문항 제목·설명 칸의 선택한 글자를 [빨강]…[/빨강] 처럼 감쌈 (설문 화면에서 색으로 보임)
+let svRtTarget = null;
+document.addEventListener('focusin', ev => { const t = ev.target; if(st.view === 'surveys' && t.matches?.('[data-q][data-k="title"], [data-q][data-k="help"], #sv-desc')) svRtTarget = t; });
+document.addEventListener('mousedown', ev => {
+  const b = ev.target.closest?.('[data-rt]'); if(!b || st.view !== 'surveys') return;
+  ev.preventDefault();
+  const el = svRtTarget; if(!el || !document.body.contains(el)) return toast('먼저 꾸밀 문항 제목이나 설명 칸의 글자를 선택하세요.');
+  const k = b.dataset.rt, v = el.value;
+  if(k === 'clear'){ el.value = svPlain(v); }
+  else {
+    const a = el.selectionStart, z = el.selectionEnd;
+    if(a === z) return toast('꾸밀 글자를 먼저 드래그해서 선택하세요.');
+    const o = `[${k}]`, c = `[/${k}]`, nv = v.slice(0, a) + o + v.slice(a, z) + c + v.slice(z);
+    if(el.maxLength > 0 && nv.length > el.maxLength) return toast('글자 수 제한을 넘어 꾸밀 수 없습니다.');
+    el.value = nv; el.focus(); el.setSelectionRange(a + o.length, z + o.length);
+  }
+  el.dispatchEvent(new Event('input', {bubbles:true}));
+});
 async function handleSurveyForm(f, fd){
   if(f.id === 'svlinkf'){ st.sv.lf.q = String(fd.get('q') || '').trim(); st.sv.lpage = 1; await renderMain(); return true; }
   if(f.id === 'svansf'){ st.sv.aq = String(fd.get('q') || '').trim(); st.sv.aver = String(fd.get('ver') || ''); st.sv.apage = 1; await renderMain(); return true; }
@@ -2312,7 +2341,7 @@ async function vtDash(){
   const ptab = `<div class="panel"><div class="ph"><h2>우선 점검 영역별 건수</h2><small>점수 차이 3점 이상 · 한 검사에 여러 영역이 나올 수 있어 합계가 100%를 넘을 수 있어요</small></div>
     ${pri.map(v => `<div style="display:grid;grid-template-columns:110px 1fr 120px;gap:10px;align-items:center;font-size:13px;margin:6px 0"><span>${E(v.name)}</span><span>${vtBar(v.priority, pmax, '#c86b8d')}</span><span class="num">${fmtNum(v.priority)}건 · ${vtPct(v.priority, v.n)}</span></div>`).join('')}</div>`;
   const cpanel = (q) => { const list = conc[q.key] || [], mx = Math.max(1, ...list.map(x => x.n));
-    return `<div class="panel"><div class="ph"><h2>${E(q.short || q.title)}</h2><small>유효 응답 ${fmtNum(valid[q.key] || 0)}건 기준 · 복수 선택</small></div>
+    return `<div class="panel"><div class="ph"><h2>${E(q.short || svPlain(q.title))}</h2><small>유효 응답 ${fmtNum(valid[q.key] || 0)}건 기준 · 복수 선택</small></div>
       ${list.length ? list.map(x => `<div style="display:grid;grid-template-columns:130px 1fr 110px;gap:10px;align-items:center;font-size:13px;margin:6px 0"><span>${E(x.opt)}</span><span>${vtBar(x.n, mx, none.has(x.opt) ? '#c9c5b6' : '#284b35')}</span><span class="num">${fmtNum(x.n)}건 · ${vtPct(x.n, valid[q.key])}</span></div>`).join('') : '<div class="empty">응답 없음</div>'}</div>`; };
   const concPanels = `<div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">${(c.concerns || []).map(cpanel).join('')}</div><p style="font-size:12px;color:var(--sub);margin:-4px 0 12px">복수 선택 문항은 문항별 유효 응답 건수로 나눈 비율이라 합계가 100%를 넘을 수 있어요.</p>`;
   // 기간별: 62일 이내는 일별, 그보다 길면 월별
@@ -2350,7 +2379,7 @@ function vtReportModal(x){
       <span style="color:var(--sub)">TOP 3</span><span>${E(r.top.map(t => `${t.rank}위 ${V[t.key]?.name || t.key}`).join(' · '))}</span>
       <span style="color:var(--sub)">우선순위</span><span>${E(r.gaps.map(g => `${g.rank}. ${V[g.key]?.name || g.key} (+${g.gap})`).join(' · ')) || '없음'}</span>
       <span style="color:var(--sub)">유지할 강점</span><span>${E(r.strengths.map(k => V[k]?.name || k).join(' · ')) || '없음'}</span>
-      ${(c.concerns || []).map(q => `<span style="color:var(--sub)">${E(q.short || q.title)}</span><span>${E((r.concerns[q.key] || []).join(', ')) || '-'}</span>`).join('')}</div>
+      ${(c.concerns || []).map(q => `<span style="color:var(--sub)">${E(q.short || svPlain(q.title))}</span><span>${E((r.concerns[q.key] || []).join(', ')) || '-'}</span>`).join('')}</div>
     <p style="font-size:12px;color:var(--sub);margin:0">익명 응답이라 참여자 정보와 연결되어 있지 않습니다. 계산 기준: 개선 ${r.rules.improve_min}점 · 우선 ${r.rules.priority_min}점 · 강점 ${r.rules.strength_min}점 이상.</p>
     <div class="acts"><button class="btn" type="button" data-act="modal-close">닫기</button></div>`);
 }
@@ -2363,7 +2392,7 @@ function vtContent(){
     ${c.values.map(x => `<tr><td class="name" style="white-space:nowrap">${E(x.name)}<br><span class="dim">${E(x.key)}</span></td><td>${E(x.imp_q)}</td><td>${E(x.sat_q)}</td><td>${E(x.interp)}</td><td>${E(x.action)}</td><td>${E(x.keep)}</td></tr>`).join('')}</tbody></table></div>
     <p style="font-size:12.5px;margin:8px 0 0">중요도 척도: ${E(c.imp_scale.join(' · '))}<br>만족도 척도: ${E(c.sat_scale.join(' · '))}</p></div>
   <div class="panel"><div class="ph"><h2>고민·지원 문항</h2><small>복수 선택 · '${E(c.concerns[0]?.none || '')}'은 다른 선택지와 함께 고를 수 없음</small></div>
-    ${c.concerns.map((q, i) => `<p style="font-size:13px;margin:6px 0"><b>${c.values.length * 2 + i + 1}. ${E(q.title)}</b><br>${E(q.options.join(' · '))}</p>`).join('')}</div>
+    ${c.concerns.map((q, i) => `<p style="font-size:13px;margin:6px 0"><b>${c.values.length * 2 + i + 1}. ${E(svPlain(q.title))}</b><br>${E(q.options.join(' · '))}</p>`).join('')}</div>
   <div class="panel"><div class="ph"><h2>결과 기준과 안내 문구</h2></div>
     <div style="font-size:13px;display:grid;grid-template-columns:140px 1fr;gap:6px 12px">
       ${Object.entries(c.status_text || {}).map(([k, t]) => `<span style="color:var(--sub)">${E(t.label)}</span><span>${E(t.desc)}</span>`).join('')}
@@ -2397,7 +2426,7 @@ async function vtExport(all){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), '개인별 결과');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(stats.values.map((v, i) => ({'중요도 순위':i + 1, '가치':v.name, '응답 수':v.n, '평균 중요도':Number(v.imp), '평균 만족도':Number(v.sat), '평균 차이':Number(v.gap),
     'TOP3 포함':v.top, 'TOP3 비율':vtPct(v.top, v.n), '개선 고려 이상':v.improve, '개선 고려 이상 비율':vtPct(v.improve, v.n), '우선 점검':v.priority, '우선 점검 비율':vtPct(v.priority, v.n), '유지할 강점':v.strength}))), '가치별 통계');
-  const crow = []; (c.concerns || []).forEach(q => (stats.concerns[q.key] || []).forEach(x => crow.push({'문항':q.short || q.title, '선택지':x.opt, '선택 건수':x.n, '유효 응답':stats.valid[q.key], '비율':vtPct(x.n, stats.valid[q.key])})));
+  const crow = []; (c.concerns || []).forEach(q => (stats.concerns[q.key] || []).forEach(x => crow.push({'문항':q.short || svPlain(q.title), '선택지':x.opt, '선택 건수':x.n, '유효 응답':stats.valid[q.key], '비율':vtPct(x.n, stats.valid[q.key])})));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(crow), '고민·지원 통계');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{'항목':'검사 완료 건수', '값':stats.total}, {'항목':'평균 직장생활 만족도', '값':Number(stats.avg_sat)}, {'항목':'커리어 상담 희망 건수', '값':stats.counsel},
     {'항목':'필터', '값':JSON.stringify(f)}, {'항목':'비고', '값':'통계는 검사 완료 건수 기준(익명이라 같은 사람의 재검사를 구분하지 않음). 복수 선택 비율은 합계가 100%를 넘을 수 있음'},
