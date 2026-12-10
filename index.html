@@ -1831,6 +1831,24 @@ function svTrashView(trash){
     : '<div class="empty">휴지통이 비어 있습니다.</div>'}
     <p class="dim" style="font-size:12px;margin:10px 0 0">완전 삭제는 최고관리자만, 응답이 한 건도 없는 설문만 할 수 있어요. 응답이 있는 설문은 휴지통에 그대로 보관돼요.</p></div>`;
 }
+// 다른 설문의 문항을 골라 복사해 넣기 (DB 반영 문항은 이 설문에 없을 때만, 개인정보 동의는 제외)
+async function svImportModal(){
+  const imp = st.svImp, cur = st.sv.id;
+  if(!imp){
+    const r = await svList(); const rows = r.rows.filter(x => !x.legacy && x.id !== cur);
+    return modal(`<h3>다른 설문에서 문항 가져오기</h3><p>문항을 복사해 올 설문을 고르세요. 원래 설문은 바뀌지 않아요.</p>
+      <div style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto">${rows.length ? rows.map(x => `<button class="btn ghost" type="button" data-sqi-survey="${x.id}" style="justify-content:space-between"><span>${E(x.title)}${x.deleted_at ? ' <span class="tag">휴지통</span>' : ''}</span><span class="dim" style="font-size:12px">${x.q_count}문항 · ${fmtD(x.created_at)}</span></button>`).join('') : '<div class="empty">가져올 수 있는 다른 설문이 없습니다.</div>'}</div>
+      <div class="acts"><button class="btn ghost" type="button" data-act="modal-close">닫기</button></div>`);
+  }
+  if(!imp.qs) return modal('<p>불러오는 중…</p>');
+  const have = new Set(st.sv.draft.questions.map(q => q.map).filter(Boolean)); let n = 0;
+  modal(`<h3>'${E(imp.title)}'에서 가져올 문항</h3><p style="font-size:13px">고른 문항은 이 설문의 맨 끝(개인정보 동의 앞)에 복사돼요. 가져온 뒤 순서를 바꾸고 고칠 수 있어요.</p>
+    <div style="display:flex;flex-direction:column;gap:4px;max-height:50vh;overflow:auto;font-size:13.5px">${imp.qs.map((q, i) => {
+      if(q.type === 'consent') return '';
+      const dup = q.map && have.has(q.map), num = q.type === 'section' ? '섹션' : (++n) + '.';
+      return `<label class="mchk" style="align-items:flex-start;padding:6px 4px;border-bottom:1px solid var(--line)${dup ? ';opacity:.5' : ''}"><input type="checkbox" data-sqi="${i}" ${dup ? 'disabled' : ''}><span><b>${num}</b> ${E(svPlain(q.title))} <span class="tag">${SV_TYPES[q.type]}</span>${q.map ? ` <span class="tag">DB 반영 · ${SV_MAPS[q.map]}</span>` : ''}${dup ? ' <span class="dim">(이미 있음)</span>' : ''}</span></label>`; }).join('')}</div>
+    <div class="acts"><button class="btn ghost" type="button" data-act="sqi-back">다른 설문 고르기</button><button class="btn ghost" type="button" data-act="sqi-all">전체 선택/해제</button><button class="btn" type="button" data-act="sqi-do">가져오기</button></div>`);
+}
 function svNewModal(){
   modal(`<h3>새 설문 만들기</h3><p>어떻게 시작할까요? 만든 뒤에도 문항을 자유롭게 추가·수정할 수 있습니다.</p>
     <div style="display:flex;flex-direction:column;gap:8px">
@@ -1942,7 +1960,7 @@ function svEditor(d, c){
   const present = new Set(d.questions.map(q => q.map).filter(Boolean));
   let qn = 0, sn = 0; const nums = d.questions.map(q => q.type === 'section' ? 's' + (++sn) : ++qn);
   const qCard = (q, i) => {
-    const moves = canEdit ? `<button class="btn ghost sm" type="button" data-sq-move="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="위로">↑</button><button class="btn ghost sm" type="button" data-sq-move="${i}:1" ${i === d.questions.length - 1 ? 'disabled' : ''} aria-label="아래로">↓</button>` : '';
+    const moves = canEdit ? `<button class="btn ghost sm" type="button" data-sq-move="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="위로">↑</button><button class="btn ghost sm" type="button" data-sq-move="${i}:1" ${i === d.questions.length - 1 ? 'disabled' : ''} aria-label="아래로">↓</button>${q.map ? '' : `<button class="btn ghost sm" type="button" data-sq-copy="${i}" title="이 ${q.type === 'section' ? '섹션' : '문항'}을 바로 아래에 복사">복사</button>`}` : '';
     if(q.type === 'section') return `<div class="svq sec"><div class="svqh"><span class="tag" style="background:var(--accent);color:#fff">섹션 ${nums[i].slice(1)}</span><span style="flex:1"></span>${moves}${canEdit ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
       <div class="f"><label>섹션 제목</label>${svRtField(q.title, `data-q="${i}" data-k="title"`, 'one', 300, !!dis)}</div>
       <div class="f"><label>섹션 설명 (선택)</label>${svRtField(q.help || '', `data-q="${i}" data-k="help"`, 'multi', 3000, !!dis)}</div>
@@ -1998,7 +2016,8 @@ function svEditor(d, c){
       <span class="dim">문항 제목·설명·안내 문구에서 글자를 드래그해 고른 뒤 누르면 바로 바뀌어요. [꾸밈 지우기]는 선택한 칸의 꾸밈을 모두 지워요.</span></div>` : ''}
     <div style="display:flex;flex-direction:column;gap:10px">${d.questions.map(qCard).join('')}</div>
     ${canEdit && !locked ? `<div class="svadd"><span class="dim" style="font-size:12.5px">추가</span><button class="btn ghost sm" type="button" data-sq-add="section" title="문항을 섹션으로 나누고, 답에 따라 다른 섹션으로 보낼 수 있어요">+ 섹션</button>${['single','multi','short','long','scale','date'].map(t => `<button class="btn ghost sm" type="button" data-sq-add="${t}">+ ${SV_TYPES[t]}</button>`).join('')}
-      ${addable.length ? `<select class="select" data-sq-addmap style="min-height:32px;padding:3px 8px"><option value="">+ DB 반영 문항</option>${addable.map(m => `<option value="${m}">${SV_MAPS[m]}</option>`).join('')}</select>` : ''}</div>` : ''}
+      ${addable.length ? `<select class="select" data-sq-addmap style="min-height:32px;padding:3px 8px"><option value="">+ DB 반영 문항</option>${addable.map(m => `<option value="${m}">${SV_MAPS[m]}</option>`).join('')}</select>` : ''}
+      <button class="btn ghost sm" type="button" data-act="sq-import" title="지난 설문의 문항을 골라 이 설문에 복사해 넣어요">다른 설문에서 가져오기</button></div>` : ''}
   </div>
   <div class="panel" id="sv-paths" ${svPathsHtml(d.questions) ? '' : 'hidden'}>${svPathsHtml(d.questions)}</div>
   ${canEdit ? `<div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:13px;color:var(--sub)">저장한 뒤 [테스트]에서 테스트 링크로 직접 응답해 보고, [대상·링크]에서 참여자 링크를 만드세요.</span>
@@ -2169,6 +2188,26 @@ document.addEventListener('click', async ev => {
   if((el = t.closest('[data-sv-restore]'))){ try{ await store.restoreSurvey(+el.dataset.svRestore); toast('설문을 복구했습니다. 응답 받기는 꺼진 상태이니 필요하면 [공개하기]를 눌러 주세요.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-sv-purge]'))){ if(!confirm('이 설문을 완전히 지울까요? 문항·링크·테스트 응답이 모두 지워지고 되돌릴 수 없습니다.')) return; try{ await store.purgeSurvey(+el.dataset.svPurge); toast('설문을 완전히 지웠습니다.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-act="sv-copy"]'))){ if(!confirm('이 설문의 문항을 그대로 복사해 새 설문을 만들까요? (링크·응답은 복사되지 않습니다)')) return; try{ const r = await store.copySurvey(s.cur.id); Object.assign(s, {id:r.id, cur:r, draft:JSON.parse(JSON.stringify(r)), tab:'questions'}); toast('복사했습니다. 제목과 기간을 고친 뒤 저장하세요.'); }catch(e){ toast(e.message); } return renderMain(); }
+  if((el = t.closest('[data-sq-copy]'))){
+    const i = +el.dataset.sqCopy, src = s.draft.questions[i]; if(!src || src.map) return;
+    const cp = JSON.parse(JSON.stringify(src)); cp.id = src.type === 'section' ? 's' + Math.random().toString(36).slice(2, 8) : svNewId(); delete cp.show_me;
+    s.draft.questions.splice(i + 1, 0, cp); toast(`${src.type === 'section' ? '섹션' : (i + 1) + '번 문항'}을 바로 아래에 복사했습니다. 필요한 부분을 고친 뒤 저장하세요.`); return renderMain();
+  }
+  if((el = t.closest('[data-act="sq-import"]'))){ st.svImp = null; return svImportModal(); }
+  if((el = t.closest('[data-sqi-survey]'))){ st.svImp = {id:+el.dataset.sqiSurvey, qs:null}; try{ const c = await store.getSurvey(st.svImp.id); st.svImp.title = c.title; st.svImp.qs = c.questions; }catch(e){ toast(e.message); } return svImportModal(); }
+  if((el = t.closest('[data-act="sqi-back"]'))){ st.svImp = null; return svImportModal(); }
+  if((el = t.closest('[data-act="sqi-all"]'))){ const boxes = [...document.querySelectorAll('#modal [data-sqi]:not(:disabled)')]; const on = boxes.some(b => !b.checked); boxes.forEach(b => b.checked = on); return; }
+  if((el = t.closest('[data-act="sqi-do"]'))){
+    const picks = [...document.querySelectorAll('#modal [data-sqi]:checked')].map(b => st.svImp.qs[+b.dataset.sqi]);
+    if(!picks.length) return toast('가져올 문항을 골라 주세요.');
+    const d = s.draft, have = new Set(d.questions.map(q => q.map).filter(Boolean)); let cut = 0;
+    const add = picks.map(q => { const c = JSON.parse(JSON.stringify(q)); c.id = c.type === 'section' ? 's' + Math.random().toString(36).slice(2, 8) : (c.map ? 'q_' + c.map : svNewId());
+      if(c.goto || c.show_if || (c.after && c.after !== 'next')) cut++; delete c.goto; delete c.show_if; delete c.show_me; if(c.type === 'section') c.after = 'next'; return c; })
+      .filter(c => !c.map || !have.has(c.map));
+    d.questions.splice(d.questions.length - (d.questions.at(-1)?.map === 'consent' ? 1 : 0), 0, ...add);
+    st.svImp = null; closeModal();
+    toast(`${add.length}개를 가져왔습니다.${cut ? ` 섹션 이동·보이기 조건 ${cut}곳은 새 설문에 맞게 다시 정해 주세요.` : ''} 저장해야 반영됩니다.`); return renderMain();
+  }
   if((el = t.closest('[data-sq-add]'))){ s.draft.questions.splice(s.draft.questions.length - (s.draft.questions.at(-1)?.map === 'consent' ? 1 : 0), 0, svBlankQ(el.dataset.sqAdd)); return renderMain(); }
   if((el = t.closest('[data-sq-del]')) && s.draft.questions[+el.dataset.sqDel]?.type === 'section'){
     const i = +el.dataset.sqDel, sid = s.draft.questions[i].id; let n = 0;
