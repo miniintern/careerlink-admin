@@ -1517,7 +1517,7 @@ function mailPreviewBox(subject, body, isAd, name){
   const s = st.mailSettings || {};
   const foot = isAd ? `<hr style="border:none;border-top:1px solid #e5e5e5;margin:28px 0 12px"><p style="font-size:12px;line-height:1.6;color:#888;margin:0">${E(s.footer_ad || '').replace(/\n/g, '<br>')}</p>` : '';
   return `<div class="msubj"><span class="dim">제목</span> ${E((isAd ? '(광고) ' : '') + String(subject || '(제목 없음)').replaceAll('{{이름}}', nm))}<br><span class="dim">보내는 사람</span> ${E(s.sender_label || '')}</div>
-    <div class="mprev">${mailHtml(body).replaceAll('{{이름}}', E(nm)).replaceAll('{{조사링크}}', E((st.svUrl || 'https://…/survey.html') + '?t=(받는 사람별 링크)'))}${foot}</div>`;
+    <div class="mprev">${mailHtml(body).replaceAll('{{이름}}', E(nm)).replaceAll('{{조사링크}}', E(svLinkUrl(st.svUrl || 'https://…/survey.html', {short_code:'(받는사람별코드)'})))}${foot}</div>`;
 }
 const MAIL_HELP = `<details class="mhelp"><summary>서식 쓰는 법</summary><ul>
   <li><code>{{이름}}</code> → 받는 사람 이름 (제목에도 쓸 수 있음)</li><li>빈 줄 → 문단 나눔, 줄 바꿈은 그대로</li>
@@ -1887,6 +1887,8 @@ async function svDetailView(){
 const SV_RT = {'빨강':'rt-red','주황':'rt-orange','금색':'rt-gold','초록':'rt-green','하늘':'rt-sky','파랑':'rt-blue','남색':'rt-navy','보라':'rt-purple','분홍':'rt-pink','갈색':'rt-brown','회색':'rt-gray','굵게':'rt-b','밑줄':'rt-u'};
 const SV_RT_RE = /\[(빨강|주황|금색|초록|하늘|파랑|남색|보라|분홍|갈색|회색|굵게|밑줄)\]([\s\S]*?)\[\/\1\]/g;
 const svPlain = v => { let t = String(v ?? ''); for(let k = 0; k < 4; k++){ const n = t.replace(SV_RT_RE, '$2'); if(n === t) break; t = n; } return t; };
+// 설문 링크 주소: 짧은 코드가 있으면 …/careerlink/?코드 (문자 발송용), 없으면 예전 …/survey.html?t=토큰
+const svLinkUrl = (base, x) => { const code = x.short_code || x.token; base = base || st.svUrl || ''; return x.short_code && /survey\.html$/.test(base) ? base.replace(/survey\.html$/, '') + '?' + code : `${base}?t=${code}`; };
 const svSecList = qs => qs.map((q, i) => ({q, i})).filter(x => x.q.type === 'section');
 const svOptLabel = (q, o) => o === '__other' ? '기타' : ((q.labels || {})[o] || o);
 function svTargetOpts(qs, i, cur){
@@ -2057,9 +2059,9 @@ async function svLinksTab(c){
       <span style="flex:1"></span><input class="input search" name="q" value="${E(s.lf.q)}" placeholder="이름 · 관리번호"><button class="btn ghost sm" type="submit">검색</button></form>
     ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>휴대전화</th><th>이메일</th><th>상태</th><th></th></tr></thead><tbody>
       ${r.rows.map(x => `<tr><td class="code">${x.code}</td><td class="name">${E(x.name)}${x.deleted_at ? ' <span class="tag">삭제됨</span>' : ''}</td><td class="num">${E(maskPhone(x.phone))}</td><td>${E(x.email || '')}</td><td>${stateLabel(x)}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="btn ghost sm" type="button" data-svl-copy="${x.token}">링크 복사</button>${canEdit && !x.revoked_at ? `<button class="btn ghost sm" type="button" data-svl-revoke="${x.id}" title="링크가 다른 사람에게 잘못 전달된 경우">사용 중지</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <td style="text-align:right;white-space:nowrap"><button class="btn ghost sm" type="button" data-svl-copy="${E(svLinkUrl(st.svUrl || c.survey_url, x))}">링크 복사</button>${canEdit && !x.revoked_at ? `<button class="btn ghost sm" type="button" data-svl-revoke="${x.id}" title="링크가 다른 사람에게 잘못 전달된 경우">사용 중지</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${pager(r.total, s.lpage, 50, 'data-svl-page')}` : `<div class="empty">${k.all ? '조건에 맞는 링크가 없습니다.' : '아직 만든 링크가 없습니다. 위에서 대상을 고르고 [링크 만들기]를 누르세요.'}</div>`}
-    <p class="dim" style="font-size:12px;margin:10px 0 0">링크 주소: ${E(st.svUrl || c.survey_url)}?t=… · 링크를 아는 사람은 그 참여자로 응답할 수 있으니 본인에게만 보내 주세요. 잘못 보냈다면 [사용 중지] 후 새 설문으로 다시 보내세요.</p>
+    <p class="dim" style="font-size:12px;margin:10px 0 0">링크 주소(예): ${E(svLinkUrl(st.svUrl || c.survey_url, {short_code:'k7m2p9xq4a'}))} · 링크를 아는 사람은 그 참여자로 응답할 수 있으니 본인에게만 보내 주세요. 잘못 보냈다면 [사용 중지] 후 새 설문으로 다시 보내세요.</p>
   </div>`;
 }
 
@@ -2089,9 +2091,9 @@ async function svTestsTab(c){
     ${canEdit ? `<form class="toolbar" id="svtestf"><input class="input" name="lbl" maxlength="40" placeholder="링크 이름 (예: 유화경 테스트)" style="max-width:260px"><button class="btn" type="submit">테스트 링크 만들기</button></form>` : ''}
     ${r.links.length ? `<div class="tw" style="margin-top:10px"><table class="grid"><thead><tr><th>이름</th><th>만든 날</th><th class="num">열어 봄</th><th class="num">응답</th><th></th></tr></thead><tbody>
       ${r.links.map(l => `<tr><td class="name">${E(l.label)}</td><td class="num">${fmtDT(l.created_at)}</td><td class="num">${fmtNum(l.open_count)}</td><td class="num">${fmtNum(l.response_count)}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="btn ghost sm" type="button" data-svt-open="${l.token}">열기</button><button class="btn ghost sm" type="button" data-svt-copy="${l.token}">링크 복사</button>${canEdit ? `<button class="btn ghost sm" type="button" data-svt-del="${l.id}">지우기</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td style="text-align:right;white-space:nowrap"><button class="btn ghost sm" type="button" data-svt-open="${E(svLinkUrl(base, l))}">열기</button><button class="btn ghost sm" type="button" data-svt-copy="${E(svLinkUrl(base, l))}">링크 복사</button>${canEdit ? `<button class="btn ghost sm" type="button" data-svt-del="${l.id}">지우기</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">아직 테스트 링크가 없습니다.${canEdit ? ' 위에서 [테스트 링크 만들기]를 누르세요.' : ''}</div>`}
-    <p class="dim" style="font-size:12px;margin:10px 0 0">테스트 링크로 낸 응답은 <b>참여자 DB에 반영되지 않고</b>, 응답 수·응답률·응답 엑셀에도 들어가지 않아요. 화면에는 가상의 연락처(010-****-0000)가 보여요.<br>링크 주소: ${E(base)}?t=…</p></div>
+    <p class="dim" style="font-size:12px;margin:10px 0 0">테스트 링크로 낸 응답은 <b>참여자 DB에 반영되지 않고</b>, 응답 수·응답률·응답 엑셀에도 들어가지 않아요. 화면에는 가상의 연락처(010-****-0000)가 보여요.<br>링크 주소(예): ${E(svLinkUrl(base, {short_code:'k7m2p9xq4a'}))}</p></div>
   <div class="panel"><div class="ph"><h2>테스트 응답 ${fmtNum(r.total)}건</h2>${canEdit && r.total ? '<span class="toolbar"><button class="btn ghost sm" type="button" data-act="svt-clear">테스트 응답 모두 지우기</button></span>' : ''}</div>
     ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>링크 이름</th><th>제출</th>${qs.map(q => `<th>${E(svPlain(q.title).length > 14 ? svPlain(q.title).slice(0, 14) + '…' : svPlain(q.title))}</th>`).join('')}</tr></thead><tbody>
       ${r.rows.map((x, i) => `<tr data-svt="${i}"><td class="name">${E(x.label)}</td><td class="num">${fmtDT(x.submitted_at)}</td>${qs.map(q => `<td>${cell(x, q)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
@@ -2111,7 +2113,7 @@ async function svExportLinks(){
   const c = st.sv.cur, out = [];
   for(let page = 1; ; page++){ const r = await store.surveyLinks(c.id, st.sv.lf, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
   const base = st.svUrl || c.survey_url;
-  const data = out.filter(x => !x.revoked_at).map(x => ({'관리번호':x.code, '이름':x.name, '휴대전화':x.phone || '', '이메일':x.email || '', '응답 여부':x.responded_at ? '응답' : '미응답', '응답일':x.responded_at ? fmtD(x.responded_at) : '', '설문 링크':`${base}?t=${x.token}`}));
+  const data = out.filter(x => !x.revoked_at).map(x => ({'관리번호':x.code, '이름':x.name, '휴대전화':x.phone || '', '이메일':x.email || '', '응답 여부':x.responded_at ? '응답' : '미응답', '응답일':x.responded_at ? fmtD(x.responded_at) : '', '설문 링크':svLinkUrl(base, x)}));
   const ws = XLSX.utils.json_to_sheet(data); ws['!cols'] = [{wch:11}, {wch:8}, {wch:14}, {wch:26}, {wch:8}, {wch:11}, {wch:70}];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '설문 링크');
   const fn = `설문링크_${c.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 30)}_${todayISO().replace(/-/g, '')}.xlsx`;
@@ -2233,11 +2235,11 @@ document.addEventListener('click', async ev => {
   if((el = t.closest('[data-svl-state]'))){ s.lf.state = el.dataset.svlState; s.lpage = 1; return renderMain(); }
   if((el = t.closest('[data-svl-page]'))){ s.lpage = +el.dataset.svlPage; return renderMain(); }
   if((el = t.closest('[data-sva-page]'))){ s.apage = +el.dataset.svaPage; return renderMain(); }
-  if((el = t.closest('[data-svl-copy]'))){ const u = `${st.svUrl || s.cur.survey_url}?t=${el.dataset.svlCopy}`; try{ await navigator.clipboard.writeText(u); toast('링크를 복사했습니다. 본인에게만 보내 주세요.'); }catch{ prompt('아래 링크를 복사하세요.', u); } return; }
+  if((el = t.closest('[data-svl-copy]'))){ const u = el.dataset.svlCopy; try{ await navigator.clipboard.writeText(u); toast('링크를 복사했습니다. 본인에게만 보내 주세요.'); }catch{ prompt('아래 링크를 복사하세요.', u); } return; }
   if((el = t.closest('[data-svl-revoke]'))){ if(!confirm('이 링크를 사용 중지할까요? 이 링크로는 더 이상 응답할 수 없습니다.')) return; try{ await store.revokeSurveyLink(+el.dataset.svlRevoke); toast('링크를 사용 중지했습니다.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-act="sv-links-xlsx"]'))) return svExportLinks();
-  if((el = t.closest('[data-svt-open]'))){ window.open(`${st.svUrl || s.cur.survey_url}?t=${el.dataset.svtOpen}`, '_blank', 'noopener'); return; }
-  if((el = t.closest('[data-svt-copy]'))){ const u = `${st.svUrl || s.cur.survey_url}?t=${el.dataset.svtCopy}`; try{ await navigator.clipboard.writeText(u); toast('테스트 링크를 복사했습니다. 내부 담당자에게만 보내 주세요.'); }catch{ prompt('아래 링크를 복사하세요.', u); } return; }
+  if((el = t.closest('[data-svt-open]'))){ window.open(el.dataset.svtOpen, '_blank', 'noopener'); return; }
+  if((el = t.closest('[data-svt-copy]'))){ const u = el.dataset.svtCopy; try{ await navigator.clipboard.writeText(u); toast('테스트 링크를 복사했습니다. 내부 담당자에게만 보내 주세요.'); }catch{ prompt('아래 링크를 복사하세요.', u); } return; }
   if((el = t.closest('[data-svt-del]'))){ if(!confirm('이 테스트 링크를 지울까요? 이 링크로 받은 테스트 응답도 함께 지워집니다.')) return; try{ await store.deleteSurveyTestLink(+el.dataset.svtDel); toast('테스트 링크를 지웠습니다.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-act="svt-clear"]'))){ if(!confirm('이 설문의 테스트 응답을 모두 지울까요? (실제 참여자 응답은 지워지지 않습니다)')) return; try{ const r = await store.clearSurveyTestAnswers(s.cur.id); toast(`테스트 응답 ${fmtNum(r.deleted)}건을 지웠습니다.`); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-svt]'))){ const x = st.svTestRows[+el.dataset.svt]; return svAnswerModal({...x, name:`${x.label} (테스트)`, version_no:1, test:true}); }
