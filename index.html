@@ -2120,29 +2120,65 @@ async function svExportLinks(){
   try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}명의 링크를 내려받았습니다. 개인 링크와 연락처가 있으니 발송 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
   try{ await store.logExport?.('survey_links', data.length); }catch{}
 }
+// 응답 엑셀 시트 나누기 설정: 기준 문항(하나 고르기) + 구직자·재직자 묶기 또는 선택지별
+const SVX_SEEK = /구직|진학|교육|준비|미취업|seeking|education/, SVX_WORK = /재직|이직|창업|근무|취업|직장|employed|startup/;
+function svExpDefault(c){
+  const singles = c.questions.filter(q => q.type === 'single');
+  const q = singles.find(x => x.map === 'status') || singles.find(x => x.options.some(o => SVX_WORK.test(svOptLabel(x, o)) || SVX_WORK.test(o))) || null;
+  return {qid:q?.id || '', mode:'group', groups:q ? svExpGroups(q) : {}};
+}
+function svExpGroups(q){
+  const g = {};
+  [...q.options, ...(q.other ? ['__other'] : [])].forEach(o => { const t = `${o} ${svOptLabel(q, o)}`;
+    g[o] = q.map === 'status' ? ({seeking:'구직자', education:'구직자', employed:'재직자', startup:'재직자'}[o] || '기타') : SVX_SEEK.test(t) ? '구직자' : SVX_WORK.test(t) ? '재직자' : '기타'; });
+  return g;
+}
+function svExportModal(){
+  const c = st.sv.cur; const ex = st.svExp = st.svExp || svExpDefault(c);
+  const singles = c.questions.filter(q => q.type === 'single'), q = singles.find(x => x.id === ex.qid);
+  const opt = (v, l, cur) => `<option value="${E(v)}" ${cur === v ? 'selected' : ''}>${E(l)}</option>`;
+  modal(`<h3>응답 엑셀 다운로드</h3><p style="font-size:13px">'전체' 시트에 더해, 고른 문항의 답에 따라 시트를 나눠 드려요.</p>
+    <div class="f"><label>시트를 나눌 기준 문항</label><select class="select" id="svx-q">${opt('', '나누지 않음 (전체 시트만)', ex.qid)}${singles.map(x => opt(x.id, svPlain(x.title), ex.qid)).join('')}</select></div>
+    ${q ? `<div class="svrow" style="margin-top:8px"><label class="mchk"><input type="radio" name="svx-mode" value="group" ${ex.mode !== 'option' ? 'checked' : ''}><span>구직자 · 재직자로 묶기</span></label>
+      <label class="mchk"><input type="radio" name="svx-mode" value="option" ${ex.mode === 'option' ? 'checked' : ''}><span>선택지마다 시트 나누기</span></label></div>
+      ${ex.mode !== 'option' ? `<div style="display:flex;flex-direction:column;gap:4px;margin-top:8px;font-size:13px">${[...q.options, ...(q.other ? ['__other'] : [])].map(o => `<label class="svbr" style="grid-template-columns:minmax(0,1fr) 16px 120px"><span>${E(svOptLabel(q, o))}</span><span class="dim">→</span><select class="select" data-svx-g="${E(o)}">${['구직자','재직자','기타'].map(gn => opt(gn, gn, (ex.groups || {})[o] || '기타')).join('')}</select></label>`).join('')}
+        <p class="dim" style="font-size:12px;margin:4px 0 0">선택지마다 구직자·재직자를 자동으로 정해 두었어요. 다르면 바꿔 주세요.</p></div>`
+      : `<p class="dim" style="font-size:12px;margin:8px 0 0">시트: 전체 · ${E([...q.options.map(o => svOptLabel(q, o)), ...(q.other ? ['기타'] : [])].join(' · '))}</p>`}` : ''}
+    <p class="dim" style="font-size:12px;margin:8px 0 0">이 문항에 답하지 않은 응답(분기로 건너뜀 포함)은 '응답 없음' 시트로 모여요.</p>
+    <div class="acts"><button class="btn ghost" type="button" data-act="modal-close">닫기</button><button class="btn" type="button" data-act="svx-do">다운로드</button></div>`);
+}
 async function svExportAnswers(){
   const c = st.sv.cur, out = [];
   for(let page = 1; ; page++){ const r = await store.surveyAnswers(c.id, {}, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
   // 열 = 지금 문항 순서 + 예전 버전에만 있던 문항(제목 뒤에 버전 표시). 각 칸은 그 응답의 버전 문항으로 풀어 씀
   const cols = c.questions.filter(q => q.type !== 'section').map((q, i) => ({id:q.id, head:`${i + 1}. ${svPlain(q.title)}`.slice(0, 80)}));
   (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(q.type !== 'section' && !cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${svPlain(q.title)}`.slice(0, 80)}); }));
-  // 구분: 응답 당시 현재 상태 기준 (재직·창업 = 재직자, 미확인 = 미확인, 나머지 = 구직자)
-  const segL = x => SEG_LABEL[segOf(x.reported_status || 'unknown')];
-  const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '구분':segL(x), '현재 상태':x.reported_status === 'unknown' || !x.reported_status ? '미확인' : (SV_STATUS_LABELS[x.reported_status] || x.reported_status),
-      '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''};
+  // 시트 나누기: 고른 문항(st.svExp.qid)의 답에 따라 — 구직자·재직자로 묶기(group) 또는 선택지별(option)
+  const ex = st.svExp || {}, splitQ = ex.qid ? c.questions.find(q => q.id === ex.qid) : null;
+  const bucket = x => {
+    if(!splitQ) return '';
+    if(x.path && !x.path.includes(splitQ.id)) return '응답 없음';
+    const raw = (x.a || {})[splitQ.id]; let k = raw && typeof raw === 'object' ? raw.v : raw;
+    if(k == null || k === '') return '응답 없음';
+    if(typeof k === 'string' && k.startsWith('기타: ')) k = '__other';
+    return ex.mode === 'option' ? svOptLabel(splitQ, k) : ((ex.groups || {})[k] || '기타');
+  };
+  const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || ''}; if(splitQ) o['구분'] = bucket(x);
+    Object.assign(o, {'제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''});
     const qsv = svQsFor(c, x.vid);
     cols.forEach(col => { const q = qsv.find(y => y.id === col.id); o[col.head] = !q ? '' : x.path && !x.path.includes(col.id) ? '해당 없음' : svAnswerText(q, (x.a || {})[col.id]); });
     o['DB 반영'] = (x.applied_diff || []).map(d => `${DIFF_LABEL[d.field] || d.field}: ${diffVal(d.field, d.old)} → ${diffVal(d.field, d.new)}`).join(' / ');
     return o; });
-  // 시트: 전체 · 구직자 · 재직자 (미확인이 있으면 미확인 시트도)
-  const head = Object.keys(data[0] || {}), wb = XLSX.utils.book_new();
-  const sheet = (name, rows) => { const ws = XLSX.utils.json_to_sheet(rows, {header:head}); ws['!cols'] = head.map(h => ({wch:Math.min(Math.max(String(h).length * 2, 8), 40)})); XLSX.utils.book_append_sheet(wb, ws, name); };
+  const head = Object.keys(data[0] || {}), wb = XLSX.utils.book_new(), used = new Set();
+  const sheet = (name, rows) => { let nm = String(name).replace(/[\[\]:*?\/\\]/g, ' ').trim().slice(0, 28) || '시트'; let k = 2; const base = nm; while(used.has(nm)) nm = `${base} (${k++})`; used.add(nm);
+    const ws = XLSX.utils.json_to_sheet(rows, {header:head}); ws['!cols'] = head.map(h => ({wch:Math.min(Math.max(String(h).length * 2, 8), 40)})); XLSX.utils.book_append_sheet(wb, ws, nm); };
   sheet('전체', data);
-  sheet('구직자', data.filter(o => o['구분'] === '구직자'));
-  sheet('재직자', data.filter(o => o['구분'] === '재직자'));
-  if(data.some(o => o['구분'] === '미확인')) sheet('미확인', data.filter(o => o['구분'] === '미확인'));
+  const order = !splitQ ? [] : ex.mode === 'option' ? [...splitQ.options.map(o => svOptLabel(splitQ, o)), ...(splitQ.other ? ['기타'] : [])] : ['구직자', '재직자', '기타'];
+  const names = [...new Set([...order, ...data.map(o => o['구분'])])].filter(Boolean);
+  const counts = [];
+  names.forEach(nm => { const rows = data.filter(o => o['구분'] === nm); if(rows.length || order.slice(0, 2).includes(nm)){ sheet(nm, rows); counts.push(`${nm} ${fmtNum(rows.length)}`); } });
   const fn = `설문응답_${c.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 30)}_${todayISO().replace(/-/g, '')}.xlsx`;
-  try{ XLSX.writeFile(wb, fn); const nS = data.filter(o => o['구분'] === '구직자').length, nW = data.filter(o => o['구분'] === '재직자').length; toast(`${fmtNum(data.length)}건을 내려받았습니다. (구직자 ${fmtNum(nS)} · 재직자 ${fmtNum(nW)}${data.length - nS - nW ? ` · 미확인 ${fmtNum(data.length - nS - nW)}` : ''})`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
+  try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}건을 내려받았습니다.${counts.length ? ` (${counts.join(' · ')})` : ''}`); closeModal(); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
   try{ await store.logExport?.('survey_answers', data.length); }catch{}
 }
 // 다른 사람의 응답·수정이 반영된 최신 설문 정보를 다시 받음 (고치던 내용은 그대로 둠)
@@ -2252,7 +2288,8 @@ document.addEventListener('click', async ev => {
   if((el = t.closest('[data-svt-del]'))){ if(!confirm('이 테스트 링크를 지울까요? 이 링크로 받은 테스트 응답도 함께 지워집니다.')) return; try{ await store.deleteSurveyTestLink(+el.dataset.svtDel); toast('테스트 링크를 지웠습니다.'); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-act="svt-clear"]'))){ if(!confirm('이 설문의 테스트 응답을 모두 지울까요? (실제 참여자 응답은 지워지지 않습니다)')) return; try{ const r = await store.clearSurveyTestAnswers(s.cur.id); toast(`테스트 응답 ${fmtNum(r.deleted)}건을 지웠습니다.`); }catch(e){ toast(e.message); } return renderMain(); }
   if((el = t.closest('[data-svt]'))){ const x = st.svTestRows[+el.dataset.svt]; return svAnswerModal({...x, name:`${x.label} (테스트)`, version_no:1, test:true}); }
-  if((el = t.closest('[data-act="sv-ans-xlsx"]'))) return svExportAnswers();
+  if((el = t.closest('[data-act="sv-ans-xlsx"]'))){ st.svExp = null; return svExportModal(); }
+  if((el = t.closest('[data-act="svx-do"]'))) return svExportAnswers();
   if((el = t.closest('[data-sva-open]'))){ closeModal(); return openDetail?.(+el.dataset.svaOpen); }
   if((el = t.closest('[data-sva]'))) return svAnswerModal(st.svAnsRows[+el.dataset.sva]);
   if((el = t.closest('[data-act="sv-mail"]'))){
@@ -2289,6 +2326,9 @@ document.addEventListener('change', ev => {
   const t = ev.target;
   if(t.matches?.('[data-sq-addmap]') && t.value){ const d = st.sv.draft; d.questions.splice(d.questions.length - (d.questions.at(-1)?.map === 'consent' ? 1 : 0), 0, svMapQ(t.value)); return renderMain(); }
   if(t.dataset?.q !== undefined && t.type === 'checkbox') return;   // input 이벤트에서 처리
+  if(t.id === 'svx-q'){ const q = st.sv.cur.questions.find(x => x.id === t.value); st.svExp = {qid:t.value, mode:st.svExp?.mode || 'group', groups:q ? svExpGroups(q) : {}}; return svExportModal(); }
+  if(t.name === 'svx-mode'){ st.svExp.mode = t.value; return svExportModal(); }
+  if(t.dataset?.svxG !== undefined){ st.svExp.groups[t.dataset.svxG] = t.value; return; }
   if(t.id === 'sv-aver'){ st.sv.aver = t.value; st.sv.apage = 1; return renderMain(); }
   if(t.closest('form')?.id === 'svtarget'){ st.sv.target[t.name] = t.value; if(t.name === 'year') st.sv.target.biz = 'all'; return renderMain(); }
 });
