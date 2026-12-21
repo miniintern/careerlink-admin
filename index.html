@@ -2126,14 +2126,23 @@ async function svExportAnswers(){
   // 열 = 지금 문항 순서 + 예전 버전에만 있던 문항(제목 뒤에 버전 표시). 각 칸은 그 응답의 버전 문항으로 풀어 씀
   const cols = c.questions.filter(q => q.type !== 'section').map((q, i) => ({id:q.id, head:`${i + 1}. ${svPlain(q.title)}`.slice(0, 80)}));
   (c.versions || []).slice().reverse().forEach(v => v.questions.forEach(q => { if(q.type !== 'section' && !cols.some(x => x.id === q.id)) cols.push({id:q.id, head:`(v${v.version_no}) ${svPlain(q.title)}`.slice(0, 80)}); }));
-  const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''};
+  // 구분: 응답 당시 현재 상태 기준 (재직·창업 = 재직자, 미확인 = 미확인, 나머지 = 구직자)
+  const segL = x => SEG_LABEL[segOf(x.reported_status || 'unknown')];
+  const data = out.map(x => { const o = {'관리번호':x.code || '', '이름':x.name || '', '구분':segL(x), '현재 상태':x.reported_status === 'unknown' || !x.reported_status ? '미확인' : (SV_STATUS_LABELS[x.reported_status] || x.reported_status),
+      '제출일시':fmtDT(x.submitted_at), '제출 횟수':x.version_no, '문항 버전':x.vno ? `v${x.vno}` : ''};
     const qsv = svQsFor(c, x.vid);
     cols.forEach(col => { const q = qsv.find(y => y.id === col.id); o[col.head] = !q ? '' : x.path && !x.path.includes(col.id) ? '해당 없음' : svAnswerText(q, (x.a || {})[col.id]); });
     o['DB 반영'] = (x.applied_diff || []).map(d => `${DIFF_LABEL[d.field] || d.field}: ${diffVal(d.field, d.old)} → ${diffVal(d.field, d.new)}`).join(' / ');
     return o; });
-  const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '응답');
+  // 시트: 전체 · 구직자 · 재직자 (미확인이 있으면 미확인 시트도)
+  const head = Object.keys(data[0] || {}), wb = XLSX.utils.book_new();
+  const sheet = (name, rows) => { const ws = XLSX.utils.json_to_sheet(rows, {header:head}); ws['!cols'] = head.map(h => ({wch:Math.min(Math.max(String(h).length * 2, 8), 40)})); XLSX.utils.book_append_sheet(wb, ws, name); };
+  sheet('전체', data);
+  sheet('구직자', data.filter(o => o['구분'] === '구직자'));
+  sheet('재직자', data.filter(o => o['구분'] === '재직자'));
+  if(data.some(o => o['구분'] === '미확인')) sheet('미확인', data.filter(o => o['구분'] === '미확인'));
   const fn = `설문응답_${c.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 30)}_${todayISO().replace(/-/g, '')}.xlsx`;
-  try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}건을 내려받았습니다.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
+  try{ XLSX.writeFile(wb, fn); const nS = data.filter(o => o['구분'] === '구직자').length, nW = data.filter(o => o['구분'] === '재직자').length; toast(`${fmtNum(data.length)}건을 내려받았습니다. (구직자 ${fmtNum(nS)} · 재직자 ${fmtNum(nW)}${data.length - nS - nW ? ` · 미확인 ${fmtNum(data.length - nS - nW)}` : ''})`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
   try{ await store.logExport?.('survey_answers', data.length); }catch{}
 }
 // 다른 사람의 응답·수정이 반영된 최신 설문 정보를 다시 받음 (고치던 내용은 그대로 둠)
