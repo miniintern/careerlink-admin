@@ -262,6 +262,8 @@ legend{font-size:12px;font-weight:600;letter-spacing:.4px;color:var(--accent-dee
 .b-new{background:var(--accent-soft);color:var(--accent-deep)}
 .b-link{background:var(--good-soft);color:var(--good)}
 .b-dup{background:var(--warn-soft);color:var(--warn)}
+.b-bl{background:var(--bad-soft);color:var(--bad);font-weight:700}
+.blbox{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6;margin-bottom:12px}
 .b-error{background:var(--bad-soft);color:var(--bad)}
 .b-skip{background:var(--mute-soft);color:var(--sub)}
 .msgs{display:flex;flex-direction:column;gap:2px;white-space:normal;min-width:260px;max-width:440px;font-size:12px;line-height:1.45}
@@ -821,7 +823,11 @@ function makeSupabaseStore(cfg){
   async function refreshCaches(){
     [programs, admins] = await Promise.all([q(sb.from('programs').select('*').order('year', {ascending:false}).order('name')), q(sb.from('admins').select('id,email,name,role,is_active,must_change_password'))]);
     sample = await q(sb.from('participants').select('name,phone,email,birth_date').is('merged_into_id', null).not('phone', 'is', null).not('birth_date', 'is', null).limit(6));
+    await loadBl();
   }
+  // 블랙리스트 (22번 SQL) — 설치 전이면 조용히 비활성
+  let blMap = new Map(), blOn = false;
+  async function loadBl(){ try{ const r = await rpc('list_blacklist'); blMap = new Map(r.map(x => [x.pid, x])); blOn = true; return r; }catch{ blMap = new Map(); blOn = false; return []; } }
   async function afterLogin(){
     const m = await rpc('me');
     if(!m){ await sb.auth.signOut({scope:'local'}); throw Error('승인된 관리자 계정이 아닙니다. 최고관리자에게 관리자 등록을 요청하세요.'); }
@@ -896,6 +902,9 @@ function makeSupabaseStore(cfg){
     async deleteParticipant(id, reason){ return rpc('delete_participant', {pid:id, reason}); },
     async undeleteParticipant(id){ return rpc('undelete_participant', {pid:id}); },
     async addEnrollment(id, prg){ const r = await rpc('add_enrollment', {pid:id, prg}); await refreshCaches(); return r; },
+    bl(id){ return blMap.get(+id) || null; }, blReady(){ return blOn; },
+    async blacklist(){ return loadBl(); },
+    async setBlacklist(id, on, reason){ await rpc('set_blacklist', {pid:id, on_list:on, reason:reason || null}); await loadBl(); },
     /* 참여자 페이지 연동 */
     async portalCounts(){ return rpc('portal_counts'); },
     async cycles(){ return rpc('list_survey_cycles'); },
@@ -982,7 +991,7 @@ try{ store = DEMO ? makeDemoStore() : makeSupabaseStore(CFG); }catch(e){ STORE_E
    ===================================================================== */
 const COLS = [
   {key:'code', label:'관리번호', cls:'code', get:r => r.code, sortv:r => r.code},
-  {key:'name', label:'이름', cls:'name', get:r => E(r.name) + (r.dup_n ? ` <span class="badge b-dup" title="중복 의심 ${r.dup_n}건">중복 의심</span>` : ''), sortv:r => r.name},
+  {key:'name', label:'이름', cls:'name', get:r => E(r.name) + blBadge(r.id) + (r.dup_n ? ` <span class="badge b-dup" title="중복 의심 ${r.dup_n}건">중복 의심</span>` : ''), sortv:r => r.name},
   {key:'status', label:'현재상태', get:r => chip(r.current_status), sortv:r => STATUS_ORDER.indexOf(r.current_status)},
   {key:'birth', label:'생년월일(나이)', get:r => r.birth_date ? `<span class="num">${birthToYY(r.birth_date)}</span> <span class="dim">(${age(r.birth_date)}세)</span>` : '', sortv:r => r.birth_date},
   {key:'phone', label:'휴대전화', get:r => `<span class="num">${maskPhone(r.phone)}</span>`, sortv:r => r.phone},
@@ -1018,7 +1027,9 @@ const EMP_COLS = ['code','name','status','program','emp_start','company','indust
 /* =====================================================================
    상태
    ===================================================================== */
-const VIEWS = ['dashboard','people','employment','upload','duplicates','surveys','aftercare','mail','links','values','backup','logs','accounts'];
+const blOf = id => store.bl ? store.bl(id) : null;
+const blBadge = id => { const b = blOf(id); return b ? ` <span class="badge b-bl" title="블랙리스트 · ${E(b.reason)}">블랙리스트</span>` : ''; };
+const VIEWS = ['dashboard','people','employment','upload','duplicates','blacklist','surveys','aftercare','mail','links','values','backup','logs','accounts'];
 const st = {
   user:null, view:'dashboard', loginErr:'', busy:false,
   f:{q:'', year:'all', biz:'all', program:'all', status:'all', job:'all', dup:''}, sort:'updated_at', dir:'desc', page:1, size:50,
@@ -1071,6 +1082,7 @@ function sidebar(){
       ${nb('employment','취업 현황 관리')}
       ${nb('upload','엑셀 업로드')}
       ${nb('duplicates','중복 확인', st.dupCount ? `<span class="cnt">${st.dupCount}</span>` : '')}
+      ${store.live ? nb('blacklist','블랙리스트') : ''}
       ${store.live ? `<div class="grp">참여자 페이지</div>
       ${nb('surveys','설문 관리')}
       ${nb('aftercare','사후관리 참여자')}
@@ -1108,6 +1120,7 @@ async function renderMain(){
   else if(v === 'aftercare') m.innerHTML = await aftercareView();
   else if(v === 'mail') m.innerHTML = await mailView();
   else if(v === 'values') m.innerHTML = await vtView();
+  else if(v === 'blacklist') m.innerHTML = await blView();
   }catch(e){ console.error(e); m.innerHTML = `<div class="head"><div><h1>화면을 불러오지 못했습니다</h1><p>${E(e.message || String(e))}</p></div></div><div class="panel"><p style="margin:0 0 12px;font-size:13px;color:var(--sub)">잠시 뒤 다시 시도해 주세요. 같은 문제가 계속되면 이 메시지를 캡처해 공유해 주세요.</p><button class="btn" type="button" data-act="retry">다시 시도</button></div>`; }
   let dc = st.dupCount; try{ dc = await store.dupCount(); }catch{}
   if(dc !== st.dupCount){ st.dupCount = dc; const s = document.querySelector('.side'); if(s) s.outerHTML = sidebar(); }
@@ -1354,7 +1367,7 @@ async function aftercareView(){
     ${chips.length ? `<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">${chips.map(c => `<span class="tag" style="font-size:12px;padding:3px 8px">${E(c)}</span>`).join('')}</div>` : ''}
     <div class="tablebar"><span class="count"><b>${fmtNum(r.total)}</b>명</span></div>
     ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>현재 상태</th><th>사후관리</th><th>필요 서비스</th><th>관심 직무</th><th>커리어 단계</th><th>마케팅 수신</th><th>휴대전화</th><th>최근 응답</th></tr></thead><tbody>
-      ${r.rows.map(x => `<tr data-open="${x.id}"><td class="code">${x.code}</td><td class="name">${E(x.name)}${x.linked ? '' : ' <span class="tag">계정 미연결</span>'}</td><td>${chip(x.current_status)}${x.company ? ` <span class="dim">${E(x.company)}</span>` : ''}</td>
+      ${r.rows.map(x => `<tr data-open="${x.id}"><td class="code">${x.code}</td><td class="name">${E(x.name)}${blBadge(x.id)}${x.linked ? '' : ' <span class="tag">계정 미연결</span>'}</td><td>${chip(x.current_status)}${x.company ? ` <span class="dim">${E(x.company)}</span>` : ''}</td>
         <td>${E(AFTER_LABEL[x.intent] || '-')}</td><td>${E((x.supports || []).join(', '))}</td><td>${E((x.jobs || []).join(', '))}</td><td>${E(x.career_stage || '')}</td>
         <td>${x.consent_marketing == null ? '<span class="dim">-</span>' : x.consent_marketing ? '동의' : '미동의'}</td><td class="num">${E(maskPhone(x.phone))}</td><td class="num">${x.resp_at ? fmtD(x.resp_at) : ''}</td></tr>`).join('')}</tbody></table></div>
       ${pager(r.total, st.apage, 50, 'data-apage')}` : '<div class="tw"><div class="empty">조건에 맞는 참여자가 없습니다.</div></div>'}
@@ -1364,7 +1377,7 @@ async function exportAftercare(){
   const out = []; for(let page = 1; ; page++){ const r = await store.aftercare(st.af, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
   const data = out.map(x => ({'관리번호':x.code, '이름':x.name, '현재 상태':STATUS[x.current_status], '구분':SEG_LABEL[x.seg] || '', '현재 직장':x.company || '', '사후관리':AFTER_LABEL[x.intent] || '',
     '필요 서비스':(x.supports || []).join(', '), '관심 직무':(x.jobs || []).join(', '), '관심 분야':(x.interests || []).join(', '), '커리어 단계':x.career_stage || '',
-    '마케팅 수신':x.consent_marketing == null ? '' : x.consent_marketing ? '동의' : '미동의', '휴대전화':x.phone || '', '이메일':x.email || '', '계정 연결':x.linked ? 'Y' : '', '최근 응답일':x.resp_at ? fmtD(x.resp_at) : ''}));
+    '마케팅 수신':x.consent_marketing == null ? '' : x.consent_marketing ? '동의' : '미동의', '휴대전화':x.phone || '', '이메일':x.email || '', '계정 연결':x.linked ? 'Y' : '', '최근 응답일':x.resp_at ? fmtD(x.resp_at) : '', '블랙리스트':blOf(x.id) ? 'Y' : ''}));
   const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '사후관리 대상');
   const fn = `커리어링크_사후관리대상_${todayISO().replace(/-/g,'')}_${st.user.name}.xlsx`;
   try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}명을 ${fn}로 내려받았습니다. 연락처가 들어 있으니 사용 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
@@ -1532,7 +1545,7 @@ async function mailView(){
   if(st.mail.mode === 'detail') return mailDetailView();
   const r = await store.mailList(st.mail.page); st.mailSettings = r.settings; st.mailUsed = r.used_today;
   const canEdit = st.user.role !== 'viewer', s = r.settings;
-  return `<div class="head"><div><h1>메일 보내기</h1><p>참여자에게 안내 메일을 보냅니다. 오늘 <b>${fmtNum(r.used_today)}</b> / ${fmtNum(s.daily_limit)}통 사용 · 한도를 넘는 건은 다음 날 [이어서 보내기]로 보냅니다.</p></div>
+  return `<div class="head"><div><h1>메일 보내기</h1><p>참여자에게 안내 메일을 보냅니다. 오늘 <b>${fmtNum(r.used_today)}</b> / ${fmtNum(s.daily_limit)}통 사용 · 한도를 넘는 건은 다음 날 [이어서 보내기]로 보냅니다.${store.blReady?.() ? ' 블랙리스트 참여자는 받는 사람에서 자동으로 빠집니다.' : ''}</p></div>
     <span class="toolbar"><button class="btn ghost" type="button" data-act="mail-optout">수신 거부 목록</button>${st.user.role === 'owner' ? '<button class="btn ghost" type="button" data-act="mail-settings">발송 설정</button>' : ''}${canEdit ? '<button class="btn" type="button" data-act="mail-new">새 메일 쓰기</button>' : ''}</span></div>
   <div class="panel">${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>만든 날</th><th>제목</th><th>구분</th><th class="num">받는 사람</th><th class="num">보냄</th><th class="num">실패</th><th class="num">남음</th><th>상태</th><th>작성자</th></tr></thead><tbody>
     ${r.rows.map(x => `<tr data-mail="${x.id}"><td class="num">${fmtDT(x.created_at)}</td><td class="name">${E(x.subject)}</td><td>${x.is_ad ? '<span class="tag">광고성</span>' : '<span class="tag">정보성</span>'}</td>
@@ -2041,7 +2054,7 @@ async function svLinksTab(c){
   const opt = (v, l, cur) => `<option value="${E(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${E(l)}</option>`;
   const k = r.counts;
   const stateLabel = x => x.revoked_at ? '<span class="dim">사용 중지</span>' : x.responded_at ? `<span style="color:var(--good)">응답 ${fmtD(x.responded_at)}</span>${x.response_count > 1 ? ` <span class="dim">(${x.response_count}번)</span>` : ''}` : x.first_opened_at ? '열어 봄' : '<span class="dim">안 열어 봄</span>';
-  return `${canEdit ? `<div class="panel"><div class="ph"><h2>링크 만들 대상</h2><small>참여자 DB에서 고릅니다 · 이미 링크가 있는 사람은 그대로 둡니다</small></div>
+  return `${canEdit ? `<div class="panel"><div class="ph"><h2>링크 만들 대상</h2><small>참여자 DB에서 고릅니다 · 이미 링크가 있는 사람은 그대로 둡니다 · 블랙리스트는 자동 제외</small></div>
     <form class="toolbar" id="svtarget">
       <select class="select" name="scope">${opt('all','전체 참여자',t.scope)}${opt('resp','조사에 응답한 적 있는 참여자',t.scope)}</select>
       <select class="select" name="year">${opt('all','사업 연도 전체',t.year)}${years.map(y => opt(y, y + '년', t.year)).join('')}</select>
@@ -2058,7 +2071,7 @@ async function svLinksTab(c){
       ${[['all','전체',k.all],['pending','미응답',k.pending],['opened','열어 봤지만 미응답',k.opened],['responded','응답 완료',k.responded]].map(([v, l, n]) => `<button type="button" class="btn ${s.lf.state === v ? '' : 'ghost'} sm" data-svl-state="${v}">${l} ${fmtNum(n)}</button>`).join('')}
       <span style="flex:1"></span><input class="input search" name="q" value="${E(s.lf.q)}" placeholder="이름 · 관리번호"><button class="btn ghost sm" type="submit">검색</button></form>
     ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>휴대전화</th><th>이메일</th><th>상태</th><th></th></tr></thead><tbody>
-      ${r.rows.map(x => `<tr><td class="code">${x.code}</td><td class="name">${E(x.name)}${x.deleted_at ? ' <span class="tag">삭제됨</span>' : ''}</td><td class="num">${E(maskPhone(x.phone))}</td><td>${E(x.email || '')}</td><td>${stateLabel(x)}</td>
+      ${r.rows.map(x => `<tr><td class="code">${x.code}</td><td class="name">${E(x.name)}${blBadge(x.pid)}${x.deleted_at ? ' <span class="tag">삭제됨</span>' : ''}</td><td class="num">${E(maskPhone(x.phone))}</td><td>${E(x.email || '')}</td><td>${stateLabel(x)}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn ghost sm" type="button" data-svl-copy="${E(svLinkUrl(st.svUrl || c.survey_url, x))}">링크 복사</button>${canEdit && !x.revoked_at ? `<button class="btn ghost sm" type="button" data-svl-revoke="${x.id}" title="링크가 다른 사람에게 잘못 전달된 경우">사용 중지</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${pager(r.total, s.lpage, 50, 'data-svl-page')}` : `<div class="empty">${k.all ? '조건에 맞는 링크가 없습니다.' : '아직 만든 링크가 없습니다. 위에서 대상을 고르고 [링크 만들기]를 누르세요.'}</div>`}
     <p class="dim" style="font-size:12px;margin:10px 0 0">링크 주소(예): ${E(svLinkUrl(st.svUrl || c.survey_url, {short_code:'k7m2p9xq4a'}))} · 링크를 아는 사람은 그 참여자로 응답할 수 있으니 본인에게만 보내 주세요. 잘못 보냈다면 [사용 중지] 후 새 설문으로 다시 보내세요.</p>
@@ -2113,11 +2126,12 @@ async function svExportLinks(){
   const c = st.sv.cur, out = [];
   for(let page = 1; ; page++){ const r = await store.surveyLinks(c.id, st.sv.lf, page, 1000); out.push(...r.rows); if(out.length >= r.total || !r.rows.length) break; }
   const base = st.svUrl || c.survey_url;
-  const data = out.filter(x => !x.revoked_at).map(x => ({'관리번호':x.code, '이름':x.name, '휴대전화':x.phone || '', '이메일':x.email || '', '응답 여부':x.responded_at ? '응답' : '미응답', '응답일':x.responded_at ? fmtD(x.responded_at) : '', '설문 링크':svLinkUrl(base, x)}));
+  const blN = out.filter(x => !x.revoked_at && blOf(x.pid)).length;
+  const data = out.filter(x => !x.revoked_at && !blOf(x.pid)).map(x => ({'관리번호':x.code, '이름':x.name, '휴대전화':x.phone || '', '이메일':x.email || '', '응답 여부':x.responded_at ? '응답' : '미응답', '응답일':x.responded_at ? fmtD(x.responded_at) : '', '설문 링크':svLinkUrl(base, x)}));
   const ws = XLSX.utils.json_to_sheet(data); ws['!cols'] = [{wch:11}, {wch:8}, {wch:14}, {wch:26}, {wch:8}, {wch:11}, {wch:70}];
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '설문 링크');
   const fn = `설문링크_${c.title.replace(/[\\/:*?"<>|]/g, '').slice(0, 30)}_${todayISO().replace(/-/g, '')}.xlsx`;
-  try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}명의 링크를 내려받았습니다. 개인 링크와 연락처가 있으니 발송 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
+  try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}명의 링크를 내려받았습니다.${blN ? ` 블랙리스트 ${fmtNum(blN)}명은 뺐습니다.` : ''} 개인 링크와 연락처가 있으니 발송 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
   try{ await store.logExport?.('survey_links', data.length); }catch{}
 }
 // 응답 엑셀 시트 나누기 설정: 기준 문항(하나 고르기) + 구직자·재직자 묶기 또는 선택지별
@@ -2409,6 +2423,63 @@ function vtCfg(){ const vs = st.vt.vers || []; return (vs.find(v => v.status ===
 function vtName(k){ for(const v of st.vt.vers || []){ const x = (v.config.values || []).find(y => y.key === k); if(x) return x.name; } return k; }
 const vtNames = ks => (ks || []).map(vtName).join(', ');
 function vtBar(n, max, color){ return `<span style="display:inline-block;vertical-align:middle;height:10px;border-radius:99px;background:${color || 'var(--accent)'};width:${max ? Math.max(2, Math.round(n / max * 100)) : 0}%"></span>`; }
+
+// ===== 블랙리스트 (22번 SQL) =====
+async function blView(){
+  if(!store.live) return notLive('블랙리스트');
+  const rows = await store.blacklist();
+  if(!store.blReady()) return `<div class="head"><div><h1>블랙리스트</h1><p>Supabase에 22_blacklist.sql을 먼저 실행해 주세요.</p></div></div>`;
+  const canEdit = st.user.role !== 'viewer', q = (st.blq || '').trim();
+  const list = q ? rows.filter(x => (x.name || '').includes(q) || (x.code || '').includes(q) || (x.reason || '').includes(q)) : rows;
+  return `<div class="head"><div><h1>블랙리스트</h1><p>여기 올린 참여자는 <b>메일 보내기·설문 링크 만들기</b>에서 자동으로 빠지고, 엑셀 업로드·사업 참여 추가 때 경고가 뜹니다. 참여자 목록·상세에도 표시됩니다.</p></div>
+    <span class="toolbar"><button class="btn ghost" type="button" data-act="bl-xlsx" ${rows.length ? '' : 'disabled'}>엑셀 다운로드</button></span></div>
+  <div class="panel">
+    <form class="toolbar" id="blf" role="search"><input class="input search" name="q" value="${E(q)}" placeholder="이름 · 관리번호 · 사유"><button class="btn ghost sm" type="submit">검색</button>
+      <span style="flex:1"></span><span class="dim" style="font-size:12.5px">등록은 참여자 상세 화면 아래 [블랙리스트에 올리기]에서 합니다${canEdit ? '' : ' (편집 권한 필요)'}</span></form>
+    <div class="tablebar"><span class="count"><b>${fmtNum(list.length)}</b>명${q ? ` / 전체 ${fmtNum(rows.length)}명` : ''}</span></div>
+    ${list.length ? `<div class="tw"><table class="grid"><thead><tr><th>관리번호</th><th>이름</th><th>휴대전화</th><th>이메일</th><th>사유</th><th>등록일</th><th>등록자</th><th></th></tr></thead><tbody>
+      ${list.map(x => `<tr data-open="${x.pid}"><td class="code">${x.code}</td><td class="name">${E(x.name)}${x.merged_into ? ` <span class="tag">${E(x.merged_into)}로 통합됨</span>` : ''}</td><td class="num">${E(maskPhone(x.phone))}</td><td>${E(x.email || '')}</td>
+        <td style="max-width:320px;white-space:normal">${E(x.reason)}</td><td class="num">${fmtD(x.created_at)}</td><td>${E(x.by || '')}</td>
+        <td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-bl-set="${x.pid}" style="margin-right:6px">사유 고치기</button><button class="btn ghost sm" type="button" data-bl-off="${x.pid}">해제</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="empty">${q ? '검색 결과가 없습니다.' : '블랙리스트에 올린 참여자가 없습니다.'}</div>`}
+  </div>`;
+}
+async function blExport(){
+  const rows = await store.blacklist();
+  const data = rows.map(x => ({'관리번호':x.code, '이름':x.name, '휴대전화':x.phone || '', '이메일':x.email || '', '사유':x.reason, '등록일':fmtD(x.created_at), '등록자':x.by || ''}));
+  const ws = XLSX.utils.json_to_sheet(data); ws['!cols'] = [{wch:11}, {wch:8}, {wch:14}, {wch:26}, {wch:40}, {wch:11}, {wch:8}];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '블랙리스트');
+  const fn = `커리어링크_블랙리스트_${todayISO().replace(/-/g, '')}.xlsx`;
+  try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(data.length)}명을 내려받았습니다. 개인정보가 있으니 사용 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
+  try{ await store.logExport?.('blacklist', data.length); }catch{}
+}
+function blModal(pid, off){
+  const cur = blOf(pid), nm = cur ? `${cur.name}(${cur.code})` : (st.detail && st.detail.id === pid ? `${st.detail.name}(${st.detail.code})` : '이 참여자');
+  if(off) return modal(`<h3>블랙리스트 해제</h3><p>${E(nm)}을 블랙리스트에서 뺍니다. 다시 메일·설문 링크 대상에 들어갑니다. 해제 기록은 작업 기록에 남습니다.</p>
+    <form id="blForm" data-pid="${pid}" data-off="1"><div id="bl-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn" type="submit">해제</button></div></form>`);
+  modal(`<h3>${cur ? '블랙리스트 사유 고치기' : '블랙리스트에 올리기'}</h3><p>${E(nm)}${cur ? '' : '을 블랙리스트에 올립니다. 메일 보내기·설문 링크 만들기에서 자동으로 빠지고, 재참여 등록 때 경고가 뜹니다.'}</p>
+    <form id="blForm" data-pid="${pid}" novalidate><div class="f wide"><label for="bl-reason">사유 * (300자 이내, 다른 관리자도 봅니다)</label><textarea class="input" id="bl-reason" name="reason" rows="3" maxlength="300" placeholder="예: 2026-12 프로그램 중도 무단 이탈 3회">${E(cur ? cur.reason : '')}</textarea></div>
+    <p class="dim" style="font-size:12px;margin:6px 0 0">사실 위주로 짧게 적어 주세요. 사유는 참여자 정보와 같은 개인정보로 다룹니다.</p>
+    <div id="bl-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn danger" type="submit">${cur ? '저장' : '블랙리스트에 올리기'}</button></div></form>`);
+}
+async function handleBlForm(f, fd){
+  if(f.id === 'blf'){ st.blq = String(fd.get('q') || '').trim(); renderMain(); return true; }
+  if(f.id !== 'blForm') return false;
+  const pid = +f.dataset.pid, off = !!f.dataset.off, reason = String(fd.get('reason') || '').trim();
+  if(!off && !reason){ $('#bl-err').innerHTML = '<div class="issues">사유를 입력하세요.</div>'; return true; }
+  try{
+    const was = !!blOf(pid); await store.setBlacklist(pid, !off, reason); closeModal();
+    toast(off ? '블랙리스트에서 해제했습니다.' : was ? '사유를 고쳤습니다.' : '블랙리스트에 올렸습니다. 메일·설문 링크 발송에서 빠집니다.');
+    if(st.detail && st.detail.id === pid) refreshDrawer(); renderMain();
+  }catch(e){ $('#bl-err').innerHTML = `<div class="issues">${E(e.message)}</div>`; }
+  return true;
+}
+document.addEventListener('click', ev => {
+  const t = ev.target; let el;
+  if((el = t.closest('[data-bl-set]'))){ ev.stopPropagation(); return blModal(+el.dataset.blSet, false); }
+  if((el = t.closest('[data-bl-off]'))){ ev.stopPropagation(); return blModal(+el.dataset.blOff, true); }
+  if(t.closest('[data-act="bl-xlsx"]')) return blExport();
+}, true);
 
 async function vtView(){
   if(!store.live) return notLive('직업 가치관 검사');
@@ -2742,7 +2813,7 @@ async function dupView_old(){
   return `<div class="head"><div><h1>중복 확인</h1><p>STEP 3에서 통합 기능을 구현합니다. 현재 가상 데이터에 이름·생년월일이 같은 의심 쌍이 ${s.dups}건 있습니다.</p></div></div>
   <div class="panel"><p style="margin:0;color:var(--sub);font-size:13px;line-height:1.7">판단 기준: 휴대전화 일치(100점) → 이메일 일치(90점) → 이름+생년월일 일치(70점) → 이름만 일치(30점, 참고). 자동 통합은 하지 않고, 관리자가 확인한 뒤 남길 쪽을 고르면 참여·취업·상태 이력을 모두 옮기고 다른 쪽은 '통합됨'으로 보존합니다. 참여자 상세 화면의 기본 정보 탭 상단에서도 의심 대상을 확인할 수 있습니다.</p></div>`;
 }
-const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지'};
+const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'블랙리스트 등록', blacklist_edit:'블랙리스트 사유 수정', blacklist_remove:'블랙리스트 해제'};
 async function logsView(){
   const l = await store.auditLog();
   return `<div class="head"><div><h1>작업 기록</h1><p>로그인, 상세 조회, 수정, 다운로드가 자동으로 남습니다. 기록은 수정하거나 지울 수 없습니다. 최고관리자만 볼 수 있습니다.</p></div></div>
@@ -2872,11 +2943,13 @@ function drawer(){
   const tabs = [['info','기본 정보'],['enroll',`사업 참여 ${p.enroll.length}`],['emp',`취업·창업 ${p.emps.length}`],...(p.surveys ? [['survey',`조사 응답 ${p.surveys.filter(s => !s.superseded_at).length}`]] : []),['hist',`변경 이력 ${p.hist.length + p.chg.length}`]];
   let body = '';
   if(st.tab === 'info'){
-    body = (p.dup.length ? `<div class="warnbox"><b>중복 의심 ${p.dup.length}건</b>${p.dup.map(d => `<div style="margin-top:6px"><button class="link" type="button" data-open="${d.other.id}">${E(d.other.name)} (${d.other.code})</button> · ${DUP_REASON[d.reason] || E(d.reason)}<br><span class="dim">상대 참여 사업: ${d.other.enroll.map(e => `${e.program.year} ${E(e.program.name)}`).join(', ') || '없음'}</span></div>`).join('')}<div style="margin-top:8px"><button class="btn ghost sm" type="button" data-dup-of="${p.code}">중복 확인에서 처리</button></div></div>` : '')
+    const blx = blOf(p.id);
+    body = (blx ? `<div class="blbox"><b>블랙리스트</b> · ${fmtD(blx.created_at)}${blx.by ? ` · ${E(blx.by)}` : ''}<br>사유: ${E(blx.reason)}<br><small>메일·설문 링크 발송에서 자동으로 빠집니다.</small>${st.user.role !== 'viewer' ? `<div style="margin-top:8px;display:flex;gap:6px"><button class="btn ghost sm" type="button" data-bl-set="${p.id}">사유 고치기</button><button class="btn ghost sm" type="button" data-bl-off="${p.id}">블랙리스트 해제</button></div>` : ''}</div>` : '') + (p.dup.length ? `<div class="warnbox"><b>중복 의심 ${p.dup.length}건</b>${p.dup.map(d => `<div style="margin-top:6px"><button class="link" type="button" data-open="${d.other.id}">${E(d.other.name)} (${d.other.code})</button> · ${DUP_REASON[d.reason] || E(d.reason)}<br><span class="dim">상대 참여 사업: ${d.other.enroll.map(e => `${e.program.year} ${E(e.program.name)}`).join(', ') || '없음'}</span></div>`).join('')}<div style="margin-top:8px"><button class="btn ghost sm" type="button" data-dup-of="${p.code}">중복 확인에서 처리</button></div></div>` : '')
       + (store.live && 'account' in p ? `<div class="${p.account ? 'okbox' : 'infobox'}" style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px">
           <span><b>참여자 페이지 계정</b> · ${p.account ? `연결됨 (${E(p.account.email || '')} · ${fmtD(p.account.linked_at)} · ${p.account.linked_via === 'code' ? '연결 코드' : p.account.linked_via === 'request' ? '요청 승인' : '관리자'})` : p.link_code && !p.link_code.used_at ? `미연결 · 연결 코드 발급됨 (${fmtD(p.link_code.expires_at)}까지)` : '미연결'}${` · 사후관리 ${AFTER_LABEL[p.aftercare?.intent || 'unknown']}`}${st.user.role !== 'viewer' ? ` <button class="link" type="button" data-act="af-intent">변경</button>` : ''}</span>
           ${p.account && st.user.role !== 'viewer' ? `<button class="btn ghost sm" type="button" data-unlink="${p.id}">연결 해제</button>` : ''}</div>` : '')
       + FIELDS.map(g => `<fieldset><legend>${g.legend}</legend>${g.items.map(fieldHTML).join('')}</fieldset>`).join('')
+      + (store.blReady?.() && !blOf(p.id) && st.user.role !== 'viewer' ? `<div style="text-align:right;margin-top:6px"><button class="btn ghost sm" type="button" data-bl-set="${p.id}" style="color:var(--bad)">블랙리스트에 올리기</button></div>` : '')
       + (statusChanged ? `<div class="f wide"><label for="d-reason">상태 변경 사유 (이력에 남음)</label><input class="input" id="d-reason" data-reason value="${E(st.reason)}" placeholder="예: 10/28 전화 확인, 사후관리 설문 응답"></div>` : '');
   } else if(st.tab === 'enroll'){
     body = p.enroll.length ? p.enroll.map(e => `<div class="card"><div class="ct"><b>${E(e.program.name)}</b><span class="tag">${e.program.year}년</span></div><dl><dt>사업명</dt><dd>${E(bizOf(e.program))}</dd><dt>프로그램명</dt><dd>${E(e.program.prog_name || '-')}</dd><dt>기수</dt><dd>${E(e.program.cohort || '-')}</dd><dt>운영기간</dt><dd class="num">${fmtD(e.program.start_date)} ~ ${fmtD(e.program.end_date)}</dd><dt>수료일</dt><dd class="num">${fmtD(e.completion_date) || '-'}</dd><dt>참여 당시 유형</dt><dd>${E(e.entry_type || '-')}</dd></dl></div>`).join('') : '<div class="empty">사업 참여 이력이 없습니다.</div>';
@@ -3153,6 +3226,8 @@ async function analyzeUpload(){
     if(!m && !r.dupOf && n.birth_date && byNB.get(`${n.name}|${n.birth_date}`)){ const c = byNB.get(`${n.name}|${n.birth_date}`)[0];
       r.dupOf = {pid:c.id, code:c.code, name:c.name, reason:'same_name_birth', score:70}; r.warnings.push(`이름·생년월일이 같은 참여자(${c.code})가 있습니다. 신규로 등록하고 중복 확인에서 판단합니다`); }
     if(!m && !r.dupOf && byName.get(n.name)) r.info.push(`같은 이름의 참여자 ${byName.get(n.name).length}명이 있습니다(참고)`);
+    { const bp = m ? m.p : r.dupOf ? {id:r.dupOf.pid, code:r.dupOf.code, name:r.dupOf.name} : null; const bx = bp && blOf(bp.id);
+      if(bx){ r.warnings.unshift(`블랙리스트 참여자(${bp.name} ${bp.code})${m ? '' : '와 같을 수 있습니다'} · 사유: ${bx.reason} · 재참여 여부를 확인하세요`); r.bl = true; } }
     if(m){
       r.match = {pid:m.p.id, code:m.p.code, name:m.p.name, why:m.why}; r.decision = 'link';
       if(m.p.programKeys.includes(pk)){ r.linkKind = 'already'; r.info.push('이미 같은 사업 참여 이력이 있어 새로 추가하지 않고 빈 칸만 보완합니다'); }
@@ -3770,6 +3845,7 @@ async function handleSubmit(f){
   if(await handlePortalForm(f, fd)) return;
   if(await handleAftercareForm(f, fd)) return;
   if(await handleMailForm(f, fd)) return;
+  if(await handleBlForm(f, fd)) return;
   if(await handleSurveyForm(f, fd)) return;
   if(await handleVtForm(f, fd)) return;
   if(f.id === 'loginForm'){
@@ -3784,6 +3860,7 @@ async function handleSubmit(f){
   if(f.id === 'restoreForm') return doRestore(fd);
   if(f.id === 'personForm') return submitPerson(fd);
   if(f.id === 'enrollForm'){ const prog = ppRead(fd, 'ae'); const err = m => { $('#ae-err').innerHTML = `<div class="issues">${E(m)}</div>`; };
+    if(blOf(st.detail.id) && !f.dataset.blok){ f.dataset.blok = '1'; return err(`블랙리스트 참여자입니다 (사유: ${blOf(st.detail.id).reason}). 그래도 추가하려면 [추가]를 한 번 더 누르세요.`); }
     if(!prog) return err('프로그램을 고르거나 새 프로그램의 사업명을 입력하세요.'); if(prog.err) return err(prog.err);
     try{ st.detail = await store.addEnrollment(st.detail.id, prog); st.draft = draftFrom(st.detail); closeModal(); refreshDrawer(); renderMain(); toast(`${prog.year} ${prog.name} 참여를 추가했습니다.`); }catch(e){ err(e.message); } return; }
   if(f.id === 'trashfilters'){ st.trashQ = String(fd.get('q') || '').trim(); st.tpage = 1; return renderMain(); }
