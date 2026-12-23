@@ -2837,7 +2837,7 @@ function rateSection(r){
         <tr><td class="name dim" style="font-weight:400;font-size:12px">미확인</td>${cols.map(c => `<td class="num dim" style="font-size:12px">${fmtNum(c.unk)}</td>`).join('')}</tr>
         <tr><td class="name dim" style="font-weight:400;font-size:12px">확인자 기준 취업률</td>${cols.map(c => `<td class="num dim" style="font-size:12px">${pct2(c.emp, c.n - c.unk)}</td>`).join('')}</tr>
       </tbody></table></div>
-      <div>${bar('전체', t, true)}${ys.map(y => bar(y.year + '년', y)).join('')}<div class="dim" style="display:grid;grid-template-columns:52px 1fr 150px;gap:10px;font-size:11px"><span></span><span style="display:flex;justify-content:space-between"><span>0%</span><span>${max / 2}%</span><span>${max}%</span></span><span></span></div></div></div>
+      <div>${rateChart(ys, t)}</div></div>
       <p style="margin:10px 0 0;font-size:12px;color:var(--sub);line-height:1.6">취업률 = 취업자 수(지금 상태가 재직 중·창업 중) ÷ 관리 인원(그 해 사업 참여자, 중복 제외). 확인자 기준은 상태가 '미확인'인 사람을 뺀 비율입니다.
       ${r.year_sum !== t.n ? `'전체'는 여러 해에 참여한 사람을 한 번만 세서 연도별 합계(${fmtNum(r.year_sum)}명)와 다릅니다.` : ''} 통합·삭제된 참여자는 제외합니다.</p>`
     : '<div class="empty">사업 참여 이력이 있는 참여자가 없습니다.</div>'}</div></section>`;
@@ -2863,7 +2863,8 @@ async function dashboardView(){
   const pc = st.pc;
   const portal = pc ? `<div class="panel" style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><span style="font-size:13px"><b>참여자 페이지</b> · 계정 연결 ${fmtNum(pc.linked)}명 · 확인할 조사 응답 <b>${fmtNum(pc.survey_new)}</b>건 · 연결 대기 응답 ${fmtNum(pc.survey_pending_link)}건 · 연결 요청 <b>${fmtNum(pc.link_pending)}</b>건</span>
     <span class="toolbar"><button class="btn ghost sm" type="button" data-view="surveys">조사 응답 보기</button><button class="btn ghost sm" type="button" data-view="links">계정 연결</button></span></div>` : '';
-  let rateHtml = ''; if(store.rateStats){ try{ rateHtml = rateSection(await store.rateStats(st.rateBiz)); }catch{ rateHtml = ''; } }
+  let rateHtml = '', emMap = null; if(store.rateStats){ try{ const rs = await store.rateStats(st.rateBiz); rateHtml = rateSection(rs);
+    const ra = st.rateBiz ? await store.rateStats(null) : rs; emMap = Object.fromEntries((ra.years || []).map(y => [y.year, y])); }catch{ rateHtml = ''; emMap = null; } }
   return `<div class="head"><div><h1>통합 대시보드</h1><p>${new Date().toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'})} 기준 · 통합·삭제된 참여자는 제외</p></div>
     <button class="btn ghost" type="button" data-go-people="all">참여자 목록 보기</button></div>
   <section class="kpis">
@@ -2875,7 +2876,7 @@ async function dashboardView(){
   ${portal}
   ${rateHtml}
   <section class="grid2">
-    <div class="panel"><div class="ph"><h2>사업 연도별 참여 현황</h2><small>같은 해 여러 사업에 참여하면 인원은 1명, 건수는 여러 건</small></div>${yearChart(s.years)}</div>
+    <div class="panel"><div class="ph"><h2>사업 연도별 참여 현황</h2><small>같은 해 여러 사업에 참여하면 인원은 1명, 건수는 여러 건${emMap ? ' · 취업자는 지금 재직·창업 중인 사람' : ''}</small></div>${yearChart(s.years, emMap)}</div>
     <div class="panel"><div class="ph"><h2>현재상태 분포</h2><small>${fmtNum(s.unique)}명</small></div>${statusStack(s.by, s.unique)}</div>
   </section>
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
@@ -2891,20 +2892,39 @@ async function dashboardView(){
       <div class="rows">${s.recent.map(r => `<button type="button" class="r" data-open="${r.id}"><span><b>${E(r.name)}</b> <span class="mono dim">${r.code}</span><small>${E(r.latest?.name || '')} · ${fmtDT(r.updated_at)} · ${E(r.updated_by_name)}</small></span>${chip(r.current_status)}</button>`).join('')}</div></div>
   </section>`;
 }
-function yearChart(ys){
+function yearChart(ys, em){
   if(!ys || !ys.length || !ys.some(y => y.enrollments)) return `<div class="empty">아직 등록된 사업 참여 이력이 없습니다. 엑셀 업로드나 참여자 등록을 하면 연도별 현황이 나타납니다.</div>`;
-  const W = 560, H = 230, L = 44, B = 32, T = 16; const max = Math.max(...ys.map(y => y.enrollments)) * 1.12;
+  const E2 = y => em && em[y.year]; const hasE = !!em;
+  const W = 560, H = hasE ? 252 : 230, L = 44, B = hasE ? 50 : 32, T = 16; const max = Math.max(...ys.map(y => y.enrollments)) * 1.12;
   const step = Math.pow(10, Math.floor(Math.log10(max))) ; const tickStep = max/step > 5 ? step : step/2; const ticks = []; for(let v = 0; v <= max; v += tickStep) ticks.push(v);
-  const Y = v => T + (H - T - B) * (1 - v / max); const gw = (W - L - 12) / ys.length; const bw = Math.min(42, gw/3.2);
-  return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="사업 연도별 중복 제외 인원과 참여 건수">
+  const Y = v => T + (H - T - B) * (1 - v / max); const gw = (W - L - 12) / ys.length; const bw = Math.min(hasE ? 34 : 42, gw / (hasE ? 4.4 : 3.2));
+  const bar = (x, v, fill, extra, lbl, bold) => `<rect x="${x}" y="${Y(v)}" width="${bw}" height="${Y(0)-Y(v)}" rx="4" fill="${fill}" ${extra || ''}/><text x="${x + bw/2}" y="${Y(v)-6}" text-anchor="middle" font-size="11.5" ${bold ? 'font-weight="600" fill="var(--ink)"' : 'fill="var(--sub)"'}>${lbl}</text>`;
+  return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="사업 연도별 중복 제외 인원${hasE ? '·취업자' : ''}과 참여 건수">
     ${ticks.map(v => `<line x1="${L}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--faint)">${fmtNum(v)}</text>`).join('')}
-    ${ys.map((y,i) => { const cx = L + gw*i + gw/2; return `
-      <rect x="${cx-bw-3}" y="${Y(y.unique)}" width="${bw}" height="${Y(0)-Y(y.unique)}" rx="4" fill="var(--accent)"/>
-      <rect x="${cx+3}" y="${Y(y.enrollments)}" width="${bw}" height="${Y(0)-Y(y.enrollments)}" rx="4" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1"/>
-      <text x="${cx-bw/2-3}" y="${Y(y.unique)-6}" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--ink)">${fmtNum(y.unique)}</text>
-      <text x="${cx+bw/2+3}" y="${Y(y.enrollments)-6}" text-anchor="middle" font-size="11.5" fill="var(--sub)">${fmtNum(y.enrollments)}</text>
-      <text x="${cx}" y="${H-10}" text-anchor="middle" font-size="12.5" fill="var(--ink)">${y.year}년</text>`; }).join('')}
-  </svg></div><div class="legend"><span><i style="background:var(--accent)"></i>중복 제외 인원</span><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>사업 참여 건수</span></div>`;
+    ${ys.map((y,i) => { const cx = L + gw*i + gw/2, e = E2(y);
+      const xs = hasE ? [cx - bw*1.5 - 4, cx - bw/2, cx + bw/2 + 4] : [cx - bw - 3, cx + 3];
+      return bar(xs[0], y.unique, 'var(--accent)', '', fmtNum(y.unique), true)
+        + (hasE ? bar(xs[1], e ? e.emp : 0, 'var(--good)', '', fmtNum(e ? e.emp : 0), true) : '')
+        + bar(xs[hasE ? 2 : 1], y.enrollments, 'var(--accent-soft)', 'stroke="var(--accent)" stroke-width="1"', fmtNum(y.enrollments))
+        + `<text x="${cx}" y="${H - (hasE ? 28 : 10)}" text-anchor="middle" font-size="12.5" fill="var(--ink)">${y.year}년</text>`
+        + (hasE ? `<text x="${cx}" y="${H-10}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--good)">취업률 ${e && e.n ? (e.emp / e.n * 100).toFixed(2) : '0.00'}%</text>` : ''); }).join('')}
+  </svg></div><div class="legend"><span><i style="background:var(--accent)"></i>중복 제외 인원</span>${hasE ? '<span><i style="background:var(--good)"></i>취업자 (재직·창업)</span>' : ''}<span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>사업 참여 건수</span></div>`;
+}
+// 연도별 취업률 세로 막대 (전체는 점선)
+function rateChart(ys, t){
+  const W = 520, H = 230, L = 40, B = 46, T = 22; const rate = x => x && x.n ? x.emp / x.n * 100 : 0;
+  const max = Math.min(100, Math.ceil(Math.max(1, ...ys.map(rate), rate(t)) * 1.25 / 10) * 10);
+  const Y = v => T + (H - T - B) * (1 - v / max); const gw = (W - L - 12) / Math.max(1, ys.length); const bw = Math.min(56, gw / 2.2);
+  const ticks = [0, max / 2, max];
+  return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="연도별 취업률">
+    ${ticks.map(v => `<line x1="${L}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="var(--faint)">${v}%</text>`).join('')}
+    ${ys.map((y, i) => { const cx = L + gw*i + gw/2, v = rate(y); return `<rect x="${cx-bw/2}" y="${Y(v)}" width="${bw}" height="${Y(0)-Y(v)}" rx="5" fill="var(--good)"/>
+      <text x="${cx}" y="${Y(v)-7}" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">${v.toFixed(2)}%</text>
+      <text x="${cx}" y="${H-26}" text-anchor="middle" font-size="12.5" fill="var(--ink)">${y.year}년</text>
+      <text x="${cx}" y="${H-9}" text-anchor="middle" font-size="11" fill="var(--sub)">${fmtNum(y.emp)} / ${fmtNum(y.n)}명</text>`; }).join('')}
+    ${t && t.n ? `<line x1="${L}" x2="${W-8}" y1="${Y(rate(t))}" y2="${Y(rate(t))}" stroke="var(--accent-deep)" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <text x="${L+4}" y="${Y(rate(t))-6}" text-anchor="start" font-size="11.5" font-weight="700" fill="var(--accent-deep)">전체 ${rate(t).toFixed(2)}%</text>` : ''}
+  </svg></div><div class="legend"><span><i style="background:var(--good)"></i>연도별 취업률</span><span><i style="background:var(--accent-deep);height:2px"></i>전체 취업률</span></div>`;
 }
 function statusStack(by, total){
   return `<div class="bars"><div class="stack" role="img" aria-label="현재상태 분포">${STATUS_ORDER.map(s => `<span title="${STATUS[s]} ${by[s]}명" style="width:${total ? by[s]/total*100 : 0}%;background:${STATUS_COLOR[s]}"></span>`).join('')}</div></div>
