@@ -2201,8 +2201,13 @@ async function flApply(btn){
   const ov = {}; (st.flRows || []).forEach(x => { if(!x.emp) return; const g = k => document.querySelector(`[data-flov="${x.rid}"][data-k="${k}"]`)?.value.trim() ?? '';
     const now = {company:g('company'), job_title:g('job_title'), work_region:g('work_region'), start_date:g('start_date'), note:g('note')};
     if(x.check || Object.keys(now).some(k => now[k] !== (document.querySelector(`[data-flov="${x.rid}"][data-k="${k}"]`)?.dataset.init ?? ''))) ov[x.rid] = now; });
-  const bad = Object.entries(ov).find(([, v]) => v.start_date && !/\d{2,4}\D+\d{1,2}/.test(v.start_date) && !/^\d{4}-\d{2}-\d{2}$/.test(v.start_date));
-  if(bad){ $('#fl-err').innerHTML = `<div class="issues">입사일은 2025-03처럼 연·월만 적어도 돼요 (예: 2025-03, 25.3, 2025년 3월): ${E(bad[1].start_date)}</div>`; return; }
+  // 입사일을 읽을 수 있는지 (서버 _fl_date와 같은 규칙). 못 읽는 건 막지 않고 비워서 반영
+  const dateOk = t => { if(!t) return true; const g = t.match(/\d+/g) || []; if(g.length === 1){ const d = g[0]; return [4, 6, 8].includes(d.length); }
+    return g.length >= 2 && [2, 4].includes(g[0].length) && +g[1] >= 1 && +g[1] <= 12; };
+  const bad = Object.entries(ov).filter(([, v]) => !dateOk(v.start_date));
+  document.querySelectorAll('[data-flov][data-k="start_date"]').forEach(el => { el.style.borderColor = dateOk(el.value.trim()) ? '' : 'var(--bad)'; });
+  if(bad.length && !btn.dataset.ok){ btn.dataset.ok = '1'; btn.textContent = '입사일 없이 그대로 반영하기';
+    $('#fl-err').innerHTML = `<div class="issues">입사일을 읽지 못한 ${bad.length}명이 있어요(빨간 칸): ${bad.slice(0, 5).map(([, v]) => E(v.start_date)).join(', ')}${bad.length > 5 ? ' …' : ''}. 고쳐서 다시 누르거나, 그대로 누르면 그 사람은 입사일만 비우고 반영합니다. (연·월만 있어도 돼요: 2025-03, 25.3, 2609, 202609)</div>`; return; }
   btn.disabled = true;
   try{ for(let i = 0; i < ids.length; i += 100){ const part = ids.slice(i, i + 100); const o = {}; part.forEach(id => { if(ov[id]) o[id] = ov[id]; });
       const r = await store.fieldLinksApply(c.id, part, o); done += r.applied; changed += r.changed; btn.textContent = `반영 중… ${fmtNum(done)} / ${fmtNum(ids.length)}`; }
