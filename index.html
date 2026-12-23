@@ -2877,20 +2877,29 @@ async function dashboardView(){
   ${rateHtml}
   <section class="grid2">
     <div class="panel"><div class="ph"><h2>사업 연도별 참여 현황</h2><small>같은 해 여러 사업에 참여하면 인원은 1명, 건수는 여러 건${emMap ? ' · 취업자는 지금 재직·창업 중인 사람' : ''}</small></div>${yearChart(s.years, emMap)}</div>
-    <div class="panel"><div class="ph"><h2>현재상태 분포</h2><small>${fmtNum(s.unique)}명</small></div>${statusStack(s.by, s.unique)}</div>
+    <div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${progChart(s.progs)}</div>
   </section>
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
     <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th></tr></thead><tbody>
     ${s.biz.map(b => `<tr data-go-biz="${b.year}|${E(b.biz)}"><td class="num">${b.year}</td><td class="name">${E(b.biz)}</td><td class="num">${fmtNum(b.progs)}개</td><td class="num">${fmtNum(b.n)}</td><td class="num">${fmtNum(b.emp)}</td><td class="num">${b.n - b.unk ? Math.round(b.emp / (b.n - b.unk) * 100) : 0}%</td><td class="num">${fmtNum(b.unk)}</td></tr>`).join('')}
     </tbody></table></div><p style="margin:8px 0 0;font-size:12px;color:var(--sub)">취업률 = 재직·창업 ÷ (참여자 − 미확인). 한 사람이 같은 사업의 여러 프로그램에 참여하면 1명으로 셉니다.</p></div></section>` : ''}
-  <section class="grid2">
-    <div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여 건수 순 · 상위 10개</small></div>
-      <div class="tw" style="max-height:none"><table class="grid"><thead><tr><th>사업명</th><th>연도</th><th>참여자</th><th>재직·창업</th><th>비율</th></tr></thead><tbody>
-      ${s.progs.slice(0,10).map(p => `<tr data-go-program="${p.id}"><td class="name">${E(p.name)}</td><td class="num">${p.year}</td><td class="num">${fmtNum(p.n)}</td><td class="num">${fmtNum(p.emp)}</td><td class="num">${p.n ? Math.round(p.emp/p.n*100) : 0}%</td></tr>`).join('')}
-      </tbody></table></div></div>
+  <section>
     <div class="panel"><div class="ph"><h2>최근 등록·수정</h2><small>최신 8건</small></div>
       <div class="rows">${s.recent.map(r => `<button type="button" class="r" data-open="${r.id}"><span><b>${E(r.name)}</b> <span class="mono dim">${r.code}</span><small>${E(r.latest?.name || '')} · ${fmtDT(r.updated_at)} · ${E(r.updated_by_name)}</small></span>${chip(r.current_status)}</button>`).join('')}</div></div>
   </section>`;
+}
+// 프로그램별 참여자 가로 막대 (취업자는 초록으로 겹쳐 표시)
+function progChart(ps){
+  ps = (ps || []).slice(0, 10);
+  if(!ps.length) return '<div class="empty">아직 등록된 사업 참여 이력이 없습니다.</div>';
+  const max = Math.max(...ps.map(x => x.n), 1);
+  return `<div style="display:flex;flex-direction:column;gap:7px;margin-top:4px">${ps.map(x => `<button type="button" data-go-program="${x.id}" style="all:unset;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:10px;align-items:center" title="${E(x.name)} ${x.year}년 · 참여자 ${fmtNum(x.n)}명 · 재직·창업 ${fmtNum(x.emp)}명">
+      <span style="min-width:0"><span style="display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px">${E(x.name)} <span class="dim">${x.year}</span></span>
+        <span style="display:block;position:relative;height:12px;border-radius:6px;background:var(--line);overflow:hidden">
+          <span style="position:absolute;inset:0 auto 0 0;width:${(x.n / max * 100).toFixed(1)}%;background:var(--accent-soft);border-right:1px solid var(--accent)"></span>
+          <span style="position:absolute;inset:0 auto 0 0;width:${(x.emp / max * 100).toFixed(1)}%;background:var(--good)"></span></span></span>
+      <span class="num" style="font-size:12.5px;text-align:right"><b>${fmtNum(x.n)}명</b> <span style="color:var(--good)">취업 ${fmtNum(x.emp)}</span> <span class="dim">${x.n ? (x.emp / x.n * 100).toFixed(1) : '0.0'}%</span></span></button>`).join('')}</div>
+    <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>참여자</span><span><i style="background:var(--good)"></i>취업자 (재직·창업)</span></div>`;
 }
 function yearChart(ys, em){
   if(!ys || !ys.length || !ys.some(y => y.enrollments)) return `<div class="empty">아직 등록된 사업 참여 이력이 없습니다. 엑셀 업로드나 참여자 등록을 하면 연도별 현황이 나타납니다.</div>`;
