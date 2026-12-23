@@ -2869,7 +2869,7 @@ async function dashboardView(){
     <button class="btn ghost" type="button" data-go-people="all">참여자 목록 보기</button></div>
   <section class="kpis">
     <button class="kpi" type="button" data-go-people="all"><span class="lbl">등록 참여자 (중복 제외)</span><strong>${fmtNum(s.unique)}명</strong><span class="sub">사업 참여 ${fmtNum(s.enrollments)}건 · 1인 평균 ${s.unique ? (s.enrollments/s.unique).toFixed(2) : 0}건</span></button>
-    <button class="kpi" type="button" data-go-emp="employed"><span class="lbl">재직·창업</span><strong>${fmtNum(workers)}명</strong><span class="sub">재직 ${fmtNum(s.by.employed)} · 창업 ${fmtNum(s.by.startup)} · 상태 확인자 중 ${rate}%</span></button>
+    <button class="kpi" type="button" data-go-emp="employed"><span class="lbl">재직·창업</span><strong>${fmtNum(workers)}명</strong><span class="sub">재직 ${fmtNum(s.by.employed)} · 창업 ${fmtNum(s.by.startup)} · 취업률 ${pct2(workers, s.unique)} (확인자 기준 ${rate}%)</span></button>
     <button class="kpi" type="button" data-go-emp="seeking"><span class="lbl">구직 중</span><strong>${fmtNum(s.by.seeking)}명</strong><span class="sub">진학·교육 ${fmtNum(s.by.education)} · 기타 ${fmtNum(s.by.other)}</span></button>
     <button class="kpi attn" type="button" data-go-emp="unknown"><span class="lbl">미확인 · 확인 필요</span><strong>${fmtNum(s.by.unknown)}명</strong><span class="sub">전체의 ${s.unique ? Math.round(s.by.unknown/s.unique*100) : 0}% · 중복 의심 ${s.dups}쌍</span></button>
   </section>
@@ -2880,9 +2880,9 @@ async function dashboardView(){
     <div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${progChart(s.progs)}</div>
   </section>
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
-    <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th></tr></thead><tbody>
-    ${s.biz.map(b => `<tr data-go-biz="${b.year}|${E(b.biz)}"><td class="num">${b.year}</td><td class="name">${E(b.biz)}</td><td class="num">${fmtNum(b.progs)}개</td><td class="num">${fmtNum(b.n)}</td><td class="num">${fmtNum(b.emp)}</td><td class="num">${b.n - b.unk ? Math.round(b.emp / (b.n - b.unk) * 100) : 0}%</td><td class="num">${fmtNum(b.unk)}</td></tr>`).join('')}
-    </tbody></table></div><p style="margin:8px 0 0;font-size:12px;color:var(--sub)">취업률 = 재직·창업 ÷ (참여자 − 미확인). 한 사람이 같은 사업의 여러 프로그램에 참여하면 1명으로 셉니다.</p></div></section>` : ''}
+    <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th><th>확인자 기준</th></tr></thead><tbody>
+    ${s.biz.map(b => `<tr data-go-biz="${b.year}|${E(b.biz)}"><td class="num">${b.year}</td><td class="name">${E(b.biz)}</td><td class="num">${fmtNum(b.progs)}개</td><td class="num">${fmtNum(b.n)}</td><td class="num">${fmtNum(b.emp)}</td><td class="num"><b>${pct2(b.emp, b.n)}</b></td><td class="num">${fmtNum(b.unk)}</td><td class="num dim" style="font-size:12px">${pct2(b.emp, b.n - b.unk)}</td></tr>`).join('')}
+    </tbody></table></div><p style="margin:8px 0 0;font-size:12px;color:var(--sub)">취업률 = 재직·창업 ÷ 참여자 (연도별 취업률과 같은 기준). 확인자 기준은 미확인을 뺀 비율입니다. 한 사람이 같은 사업의 여러 프로그램에 참여하면 1명으로 셉니다.</p></div></section>` : ''}
   <section>
     <div class="panel"><div class="ph"><h2>최근 등록·수정</h2><small>최신 8건</small></div>
       <div class="rows">${s.recent.map(r => `<button type="button" class="r" data-open="${r.id}"><span><b>${E(r.name)}</b> <span class="mono dim">${r.code}</span><small>${E(r.latest?.name || '')} · ${fmtDT(r.updated_at)} · ${E(r.updated_by_name)}</small></span>${chip(r.current_status)}</button>`).join('')}</div></div>
@@ -2893,12 +2893,12 @@ function progChart(ps){
   ps = (ps || []).slice(0, 10);
   if(!ps.length) return '<div class="empty">아직 등록된 사업 참여 이력이 없습니다.</div>';
   const max = Math.max(...ps.map(x => x.n), 1);
-  return `<div style="display:flex;flex-direction:column;gap:7px;margin-top:4px">${ps.map(x => `<button type="button" data-go-program="${x.id}" style="all:unset;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:10px;align-items:center" title="${E(x.name)} ${x.year}년 · 참여자 ${fmtNum(x.n)}명 · 재직·창업 ${fmtNum(x.emp)}명">
+  return `<div style="display:flex;flex-direction:column;gap:7px;margin-top:4px">${ps.map(x => `<button type="button" data-go-program="${x.id}" style="all:unset;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:10px;align-items:center" title="${E(x.name)} ${x.year}년 · 참여자 ${fmtNum(x.n)}명 · 재직·창업 ${fmtNum(x.emp)}명">
       <span style="min-width:0"><span style="display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px">${E(x.name)} <span class="dim">${x.year}</span></span>
         <span style="display:block;position:relative;height:12px;border-radius:6px;background:var(--line);overflow:hidden">
           <span style="position:absolute;inset:0 auto 0 0;width:${(x.n / max * 100).toFixed(1)}%;background:var(--accent-soft);border-right:1px solid var(--accent)"></span>
           <span style="position:absolute;inset:0 auto 0 0;width:${(x.emp / max * 100).toFixed(1)}%;background:var(--good)"></span></span></span>
-      <span class="num" style="font-size:12.5px;text-align:right"><b>${fmtNum(x.n)}명</b> <span style="color:var(--good)">취업 ${fmtNum(x.emp)}</span> <span class="dim">${x.n ? (x.emp / x.n * 100).toFixed(1) : '0.0'}%</span></span></button>`).join('')}</div>
+      <span class="num" style="font-size:12.5px;text-align:right"><b>${fmtNum(x.n)}명</b> <span style="color:var(--good)">취업 ${fmtNum(x.emp)}</span> <span class="dim">${pct2(x.emp, x.n)}</span></span></button>`).join('')}</div>
     <div class="legend" style="margin-top:12px"><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>참여자</span><span><i style="background:var(--good)"></i>취업자 (재직·창업)</span></div>`;
 }
 function yearChart(ys, em){
