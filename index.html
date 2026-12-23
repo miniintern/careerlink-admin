@@ -264,7 +264,7 @@ legend{font-size:12px;font-weight:600;letter-spacing:.4px;color:var(--accent-dee
 .b-dup{background:var(--warn-soft);color:var(--warn)}
 :root{--lime:#d4ff00;--lime-ink:#1f2600;--lime-line:#a6c800}
 .rate-split{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}@media(max-width:1100px){.rate-split{grid-template-columns:1fr}}
-.rate-tbl{font-size:15px}.rate-tbl th,.rate-tbl td{padding:13px 16px!important}.rate-tbl th{font-size:13.5px}.rate-tbl .rate-row td{background:var(--lime)!important;color:var(--lime-ink)!important;font-size:16px}
+.rate-tbl{font-size:15px}.rate-tbl th,.rate-tbl td{padding:12px 10px!important;white-space:nowrap}.rate-tbl th{font-size:13.5px}.rate-tbl .rate-row td{background:var(--lime)!important;color:var(--lime-ink)!important;font-size:16px}
 :root{--rate:#d4ff00;--rate-deep:#1f2600}
 .b-bl{background:var(--bad-soft);color:var(--bad);font-weight:700}
 .blbox{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6;margin-bottom:12px}
@@ -2833,10 +2833,10 @@ function rateSection(r){
       <span style="background:var(--line);border-radius:6px;height:20px;position:relative;overflow:hidden"><span style="position:absolute;inset:0 auto 0 0;width:${(v / max * 100).toFixed(1)}%;background:${strong ? 'var(--accent-deep)' : 'var(--accent)'};border-radius:6px"></span></span>
       <span class="num" style="font-size:13px"><b>${pct2(x.emp, x.n)}</b> <span class="dim">(${fmtNum(x.emp)}/${fmtNum(x.n)}명)</span></span></div>`; };
   const bizs = (r.bizs || []).slice().sort((a, b) => a.localeCompare(b, 'ko'));
-  return `<section><div class="panel"><div class="ph"><h2>연도별 취업률</h2>
+  return `<div class="panel"><div class="ph"><h2>연도별 취업률</h2>
     <span class="toolbar"><select class="select" id="rate-biz" aria-label="사업 선택"><option value="">전체 사업</option>${bizs.map(b => `<option value="${E(b)}" ${st.rateBiz === b ? 'selected' : ''}>${E(b)}</option>`).join('')}</select>
     <button class="btn ghost sm" type="button" data-act="rate-xlsx" ${t.n ? '' : 'disabled'}>엑셀 다운로드</button></span></div>
-    ${t.n ? `<div class="rate-split">
+    ${t.n ? `<div>
       <div class="tw" style="max-height:none"><table class="grid rate-tbl"><thead><tr><th>구분</th>${cols.map(c => `<th class="num">${c.lbl}</th>`).join('')}</tr></thead><tbody>
         <tr><td class="name">관리 인원</td>${cols.map(c => `<td class="num">${fmtNum(c.n)}</td>`).join('')}</tr>
         <tr><td class="name">취업자 수</td>${cols.map(c => `<td class="num">${fmtNum(c.emp)}</td>`).join('')}</tr>
@@ -2845,11 +2845,47 @@ function rateSection(r){
         <tr><td class="name dim" style="font-weight:400;font-size:12px">미확인</td>${cols.map(c => `<td class="num dim" style="font-size:12px">${fmtNum(c.unk)}</td>`).join('')}</tr>
         <tr><td class="name dim" style="font-weight:400;font-size:12px">확인자 기준 취업률</td>${cols.map(c => `<td class="num dim" style="font-size:12px">${pct2(c.emp, c.n - c.unk)}</td>`).join('')}</tr>
       </tbody></table></div>
-      <div>${rateChart(ys, t)}</div></div>
+      </div>
       <p style="margin:10px 0 0;font-size:12.5px;color:var(--sub);line-height:1.6">취업률 = 취업자 수(지금 상태가 재직 중·창업 중) ÷ 관리 인원(그 해 사업 참여자, 중복 제외). 확인자 기준은 상태가 '미확인'인 사람을 뺀 비율입니다.
       ${r.year_sum !== t.n ? `'전체'는 여러 해에 참여한 사람을 한 번만 세서 연도별 합계(${fmtNum(r.year_sum)}명)와 다릅니다.` : ''} 통합·삭제된 참여자는 제외합니다.</p>`
-    : '<div class="empty">사업 참여 이력이 있는 참여자가 없습니다.</div>'}</div></section>`;
+    : '<div class="empty">사업 참여 이력이 있는 참여자가 없습니다.</div>'}</div>`;
 }
+// ===== 대시보드: 취업자 조사 설문 결과 =====
+async function dashSurveyPanel(){
+  if(!store.surveys || !store.surveyAnswers) return '';
+  const list = ((await store.surveys()).rows || []).filter(x => !x.deleted_at && !x.legacy);
+  const head = sel => `<div class="panel"><div class="ph"><h2>취업자 조사 설문 결과</h2><span class="toolbar">${sel || ''}</span></div>`;
+  if(!list.length) return head() + '<div class="empty">아직 설문이 없습니다.</div></div>';
+  if(!st.dashSv || !list.some(x => x.id === +st.dashSv)){ const d = list.find(x => /취업/.test(x.title) && x.responses) || list.find(x => x.responses) || list[0]; st.dashSv = d.id; }
+  const c = await store.getSurvey(+st.dashSv), rows = [];
+  for(let page = 1; ; page++){ const r = await store.surveyAnswers(c.id, {}, page, 1000); rows.push(...r.rows); if(rows.length >= r.total || !r.rows.length || page >= 5) break; }
+  const sel = `<select class="select" id="dash-sv" aria-label="설문 선택" style="max-width:260px">${list.map(x => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${E(x.title)}</option>`).join('')}</select><button class="btn ghost sm" type="button" data-dash-sv-open="${c.id}">설문 열기</button>`;
+  const links = c.links || 0, resp = c.responded || rows.length;
+  // 상태 나누기: 문항 연결(24번)이 있으면 그 기준, 없으면 DB 반영 상태 문항, 그것도 없으면 '상태' 문항
+  const fl = c.field_links || {}; const qs = c.questions || [];
+  const stOf = a => { let v = null; for(const k of ['status','status2']){ const l = fl[k]; if(!l) continue; const x = (a || {})[l.q]; const t = Array.isArray(x) ? x[0] : (x && typeof x === 'object' ? x.v : x); const m = t != null ? (l.options || {})[t] ?? (String(t).startsWith('기타: ') ? (l.options || {}).__other : null) : null; if(m) v = m; } return v; };
+  let cats = null, title = '';
+  if(fl.status || fl.status2){ title = '현재 상태 (문항 연결 기준)'; cats = {}; rows.forEach(x => { const v = stOf(x.a) || 'none'; cats[v] = (cats[v] || 0) + 1; });
+    cats = Object.entries(cats).map(([k, n]) => [k === 'none' ? '응답 없음·기타' : STATUS[k] || k, n, k === 'employed' || k === 'startup']); }
+  else { const q = qs.find(x => x.map === 'status') || qs.find(x => x.type === 'single' && /상태|근황/.test(svPlain(x.title))) || qs.find(x => x.type === 'single');
+    if(q){ title = svPlain(q.title).slice(0, 40); const m = {}; rows.forEach(x => { if(x.path && !x.path.includes(q.id)) return; const a = (x.a || {})[q.id]; const t = a && typeof a === 'object' && !Array.isArray(a) ? a.v : Array.isArray(a) ? a[0] : a; const k = t == null || t === '' ? '응답 없음' : String(t); m[k] = (m[k] || 0) + 1; });
+      cats = Object.entries(m).map(([k, n]) => [q.map === 'status' ? (STATUS[k] || k) : k, n, /재직|창업|employed|startup/.test(k)]); } }
+  if(cats) cats.sort((a, b) => b[1] - a[1]);
+  const tot = cats ? cats.reduce((s, x) => s + x[1], 0) : 0, mx = cats ? Math.max(1, ...cats.map(x => x[1])) : 1;
+  return head(sel) + `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px">
+      ${[['보낸 링크', fmtNum(links) + '명'], ['응답', fmtNum(resp) + '명'], ['응답률', links ? pct2(resp, links) : '-']].map(([l, v], i) => `<div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;${i === 2 ? 'background:var(--lime);border-color:var(--lime-line);color:var(--lime-ink)' : ''}"><div style="font-size:12px;${i === 2 ? '' : 'color:var(--sub)'}">${l}</div><div style="font-size:20px;font-weight:800" class="num">${v}</div></div>`).join('')}</div>
+    ${cats && tot ? `<div style="font-size:13px;font-weight:700;margin-bottom:8px">${E(title)} <span class="dim" style="font-weight:400">· 응답 ${fmtNum(tot)}건</span></div>
+      <div style="display:flex;flex-direction:column;gap:8px">${cats.map(([l, n, hi]) => `<div style="display:grid;grid-template-columns:minmax(0,150px) 1fr 110px;gap:10px;align-items:center">
+        <span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${E(l)}">${E(l)}</span>
+        <span style="height:16px;border-radius:6px;background:var(--line);position:relative;overflow:hidden"><span style="position:absolute;inset:0 auto 0 0;width:${(n / mx * 100).toFixed(1)}%;background:${hi ? 'var(--lime)' : 'var(--accent)'};${hi ? 'border-right:1px solid var(--lime-line)' : ''}"></span></span>
+        <span class="num" style="font-size:13px;text-align:right"><b>${fmtNum(n)}</b> <span class="dim">${pct2(n, tot)}</span></span></div>`).join('')}</div>`
+      : '<div class="empty">아직 응답이 없습니다.</div>'}
+    <p class="dim" style="font-size:12px;margin:10px 0 0">응답은 참여자별 최신 응답 기준입니다. 자세한 응답은 [설문 열기] → 응답 탭에서 볼 수 있어요.</p></div>`;
+}
+document.addEventListener('change', ev => { if(ev.target.matches('#dash-sv')){ st.dashSv = +ev.target.value; renderMain(); } });
+document.addEventListener('click', ev => { const el = ev.target.closest('[data-dash-sv-open]'); if(!el) return;
+  Object.assign(st.sv, {mode:'detail', id:+el.dataset.dashSvOpen, tab:'answers', cur:null, draft:null, lf:{state:'all', q:''}, lpage:1, apage:1, aq:''}); st.view = 'surveys'; location.hash = 'surveys'; render(); });
+
 async function rateExport(){
   const r = await store.rateStats(st.rateBiz), ys = r.years || [], t = r.total;
   const cols = [['전체', t], ...ys.map(y => [String(y.year), y])];
@@ -2873,6 +2909,7 @@ async function dashboardView(){
     <span class="toolbar"><button class="btn ghost sm" type="button" data-view="surveys">조사 응답 보기</button><button class="btn ghost sm" type="button" data-view="links">계정 연결</button></span></div>` : '';
   let rateHtml = '', emMap = null; if(store.rateStats){ try{ const rs = await store.rateStats(st.rateBiz); rateHtml = rateSection(rs);
     const ra = st.rateBiz ? await store.rateStats(null) : rs; emMap = Object.fromEntries((ra.years || []).map(y => [y.year, y])); }catch{ rateHtml = ''; emMap = null; } }
+  let svHtml = ''; try{ svHtml = await dashSurveyPanel(); }catch(e){ svHtml = ''; }
   let bizGroups = null, bizCfg = null; if(store.rateGroups){ try{
       try{ bizCfg = await store.getBizGroups(); }catch{ bizCfg = null; } st.bizCfg = bizCfg;
       if(bizCfg && bizCfg.mode === 'custom' && (bizCfg.groups || []).length){ const gs = bizCfg.groups; bizGroups = (await store.rateGroups(gs)).map((x, i) => ({...x, kw:gs[i].kw})); }
@@ -2888,12 +2925,15 @@ async function dashboardView(){
     <button class="kpi attn" type="button" data-go-emp="unknown"><span class="lbl">미확인 · 확인 필요</span><strong>${fmtNum(s.by.unknown)}명</strong><span class="sub">전체의 ${s.unique ? Math.round(s.by.unknown/s.unique*100) : 0}% · 중복 의심 ${s.dups}쌍</span></button>
   </section>
   ${portal}
-  ${rateHtml}
   <section class="grid2">
     <div class="panel"><div class="ph"><h2>사업 연도별 참여 현황</h2><small>같은 해 여러 사업에 참여하면 인원은 1명, 건수는 여러 건${emMap ? ' · 취업자는 지금 재직·창업 중인 사람' : ''}</small></div>${yearChart(s.years, emMap)}</div>
+    ${rateHtml}
+  </section>
+  <section class="grid2">
     ${bizGroups ? `<div class="panel"><div class="ph"><h2>사업별 참여자 · 취업률</h2><span class="toolbar"><small class="dim">${bizCfg?.mode === 'custom' ? '직접 고른 묶음' : bizCfg ? '모든 사업 · 연도별' : ''} · 중복 제외</small>${bizCfg && st.user.role !== 'viewer' ? '<button class="btn ghost sm" type="button" data-act="bg-edit">사업 묶음 편집</button>' : ''}</span></div>
-      <div style="max-height:560px;overflow:auto;padding-right:4px">${bizGroupChart(bizGroups)}</div></div>`
+      <div style="max-height:520px;overflow:auto;padding-right:4px">${bizGroupChart(bizGroups)}</div></div>`
       : `<div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${store.rateGroups ? '<div class="warnbox" style="margin-bottom:10px">사업별 참여자 · 취업률을 보려면 Supabase에서 최신 25_employment_rate.sql과 26_biz_groups.sql을 실행해 주세요.</div>' : ''}${progChart(s.progs)}</div>`}
+    ${svHtml}
   </section>
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
     <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th><th>확인자 기준</th></tr></thead><tbody>
