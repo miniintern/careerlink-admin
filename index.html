@@ -263,6 +263,7 @@ legend{font-size:12px;font-weight:600;letter-spacing:.4px;color:var(--accent-dee
 .b-link{background:var(--good-soft);color:var(--good)}
 .b-dup{background:var(--warn-soft);color:var(--warn)}
 :root{--lime:#d4ff00;--lime-ink:#1f2600;--lime-line:#a6c800}
+.rate-split{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}@media(max-width:1100px){.rate-split{grid-template-columns:1fr}}
 .rate-tbl{font-size:15px}.rate-tbl th,.rate-tbl td{padding:13px 16px!important}.rate-tbl th{font-size:13.5px}.rate-tbl .rate-row td{background:var(--lime)!important;color:var(--lime-ink)!important;font-size:16px}
 :root{--rate:#d4ff00;--rate-deep:#1f2600}
 .b-bl{background:var(--bad-soft);color:var(--bad);font-weight:700}
@@ -2835,7 +2836,7 @@ function rateSection(r){
   return `<section><div class="panel"><div class="ph"><h2>연도별 취업률</h2>
     <span class="toolbar"><select class="select" id="rate-biz" aria-label="사업 선택"><option value="">전체 사업</option>${bizs.map(b => `<option value="${E(b)}" ${st.rateBiz === b ? 'selected' : ''}>${E(b)}</option>`).join('')}</select>
     <button class="btn ghost sm" type="button" data-act="rate-xlsx" ${t.n ? '' : 'disabled'}>엑셀 다운로드</button></span></div>
-    ${t.n ? `<div style="display:flex;flex-direction:column;gap:18px">
+    ${t.n ? `<div class="rate-split">
       <div class="tw" style="max-height:none"><table class="grid rate-tbl"><thead><tr><th>구분</th>${cols.map(c => `<th class="num">${c.lbl}</th>`).join('')}</tr></thead><tbody>
         <tr><td class="name">관리 인원</td>${cols.map(c => `<td class="num">${fmtNum(c.n)}</td>`).join('')}</tr>
         <tr><td class="name">취업자 수</td>${cols.map(c => `<td class="num">${fmtNum(c.emp)}</td>`).join('')}</tr>
@@ -2844,7 +2845,7 @@ function rateSection(r){
         <tr><td class="name dim" style="font-weight:400;font-size:12px">미확인</td>${cols.map(c => `<td class="num dim" style="font-size:12px">${fmtNum(c.unk)}</td>`).join('')}</tr>
         <tr><td class="name dim" style="font-weight:400;font-size:12px">확인자 기준 취업률</td>${cols.map(c => `<td class="num dim" style="font-size:12px">${pct2(c.emp, c.n - c.unk)}</td>`).join('')}</tr>
       </tbody></table></div>
-      <div style="max-width:760px;width:100%;margin:0 auto">${rateChart(ys, t)}</div></div>
+      <div>${rateChart(ys, t)}</div></div>
       <p style="margin:10px 0 0;font-size:12.5px;color:var(--sub);line-height:1.6">취업률 = 취업자 수(지금 상태가 재직 중·창업 중) ÷ 관리 인원(그 해 사업 참여자, 중복 제외). 확인자 기준은 상태가 '미확인'인 사람을 뺀 비율입니다.
       ${r.year_sum !== t.n ? `'전체'는 여러 해에 참여한 사람을 한 번만 세서 연도별 합계(${fmtNum(r.year_sum)}명)와 다릅니다.` : ''} 통합·삭제된 참여자는 제외합니다.</p>`
     : '<div class="empty">사업 참여 이력이 있는 참여자가 없습니다.</div>'}</div></section>`;
@@ -3000,7 +3001,7 @@ function yearChart(ys, em){
 }
 // 연도별 취업률 세로 막대 (전체는 점선)
 function rateChart(ys, t){
-  const W = 520, H = 230, L = 40, B = 46, T = 22; const rate = x => x && x.n ? x.emp / x.n * 100 : 0;
+  const W = 520, H = 300, L = 40, B = 46, T = 22; const rate = x => x && x.n ? x.emp / x.n * 100 : 0;
   const max = Math.min(100, Math.ceil(Math.max(1, ...ys.map(rate), rate(t)) * 1.25 / 10) * 10);
   const Y = v => T + (H - T - B) * (1 - v / max); const gw = (W - L - 12) / Math.max(1, ys.length); const bw = Math.min(56, gw / 2.2);
   const ticks = [0, max / 2, max];
