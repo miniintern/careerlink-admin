@@ -2893,7 +2893,7 @@ async function dashboardView(){
     <div class="panel"><div class="ph"><h2>사업 연도별 참여 현황</h2><small>같은 해 여러 사업에 참여하면 인원은 1명, 건수는 여러 건${emMap ? ' · 취업자는 지금 재직·창업 중인 사람' : ''}</small></div>${yearChart(s.years, emMap)}</div>
     ${bizGroups ? `<div class="panel"><div class="ph"><h2>사업별 참여자 · 취업률</h2><span class="toolbar"><small class="dim">${bizCfg?.mode === 'custom' ? '직접 고른 묶음' : bizCfg ? '모든 사업 · 연도별' : ''} · 중복 제외</small>${bizCfg && st.user.role !== 'viewer' ? '<button class="btn ghost sm" type="button" data-act="bg-edit">사업 묶음 편집</button>' : ''}</span></div>
       <div style="max-height:560px;overflow:auto;padding-right:4px">${bizGroupChart(bizGroups)}</div></div>`
-      : `<div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${progChart(s.progs)}</div>`}
+      : `<div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${store.rateGroups ? '<div class="warnbox" style="margin-bottom:10px">사업별 참여자 · 취업률을 보려면 Supabase에서 최신 25_employment_rate.sql과 26_biz_groups.sql을 실행해 주세요.</div>' : ''}${progChart(s.progs)}</div>`}
   </section>
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
     <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th><th>확인자 기준</th></tr></thead><tbody>
