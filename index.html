@@ -263,7 +263,7 @@ legend{font-size:12px;font-weight:600;letter-spacing:.4px;color:var(--accent-dee
 .b-link{background:var(--good-soft);color:var(--good)}
 .b-dup{background:var(--warn-soft);color:var(--warn)}
 :root{--lime:#d4ff00;--lime-ink:#1f2600;--lime-line:#a6c800}
-.rate-tbl th,.rate-tbl td{padding:16px 22px!important}.rate-tbl th{font-size:15px!important}.rate-tbl td{font-size:17px!important}.rate-tbl td.dim{font-size:14px!important}.rate-tbl .rate-row td{background:var(--lime)!important;color:var(--lime-ink)!important;font-size:20px!important}
+.rate-tbl{font-size:15px}.rate-tbl th,.rate-tbl td{padding:13px 16px!important}.rate-tbl th{font-size:13.5px}.rate-tbl .rate-row td{background:var(--lime)!important;color:var(--lime-ink)!important;font-size:16px}
 :root{--rate:#d4ff00;--rate-deep:#1f2600}
 .b-bl{background:var(--bad-soft);color:var(--bad);font-weight:700}
 .blbox{background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.6;margin-bottom:12px}
@@ -861,6 +861,10 @@ function makeSupabaseStore(cfg){
     async setAdminActive(id, active){ await rpc('set_admin_active', {admin_id:id, active}); await this.admins(); },
     async stats(){ return rpc('dashboard_stats'); },
     async rateStats(biz){ return rpc('employment_rate_stats', {biz:biz || null}); },
+    async rateGroups(groups){ return rpc('employment_rate_groups', {groups}); },
+    async getBizGroups(){ return rpc('get_biz_groups'); },
+    async setBizGroups(cfg){ return rpc('set_biz_groups', {cfg}); },
+    async rateAuto(){ return rpc('employment_rate_auto'); },
     async list(f, sort, dir, page, size){ return rpc('search_participants', {f, sort, dir, page, size}); },
     async counts(f){ return rpc('status_counts', {f}); },
     async exportRows(f){
@@ -2868,6 +2872,12 @@ async function dashboardView(){
     <span class="toolbar"><button class="btn ghost sm" type="button" data-view="surveys">조사 응답 보기</button><button class="btn ghost sm" type="button" data-view="links">계정 연결</button></span></div>` : '';
   let rateHtml = '', emMap = null; if(store.rateStats){ try{ const rs = await store.rateStats(st.rateBiz); rateHtml = rateSection(rs);
     const ra = st.rateBiz ? await store.rateStats(null) : rs; emMap = Object.fromEntries((ra.years || []).map(y => [y.year, y])); }catch{ rateHtml = ''; emMap = null; } }
+  let bizGroups = null, bizCfg = null; if(store.rateGroups){ try{
+      try{ bizCfg = await store.getBizGroups(); }catch{ bizCfg = null; } st.bizCfg = bizCfg;
+      if(bizCfg && bizCfg.mode === 'custom' && (bizCfg.groups || []).length){ const gs = bizCfg.groups; bizGroups = (await store.rateGroups(gs)).map((x, i) => ({...x, kw:gs[i].kw})); }
+      else if(bizCfg){ bizGroups = (await store.rateAuto()).map(x => ({...x, label:`${x.year} ${x.label}`, auto:true})); }
+      else bizGroups = (await store.rateGroups(BIZ_GROUPS)).map((x, i) => ({...x, kw:BIZ_GROUPS[i].kw}));
+    }catch{ bizGroups = null; } }
   return `<div class="head"><div><h1>통합 대시보드</h1><p>${new Date().toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'})} 기준 · 통합·삭제된 참여자는 제외</p></div>
     <button class="btn ghost" type="button" data-go-people="all">참여자 목록 보기</button></div>
   <section class="kpis">
@@ -2880,7 +2890,9 @@ async function dashboardView(){
   ${rateHtml}
   <section class="grid2">
     <div class="panel"><div class="ph"><h2>사업 연도별 참여 현황</h2><small>같은 해 여러 사업에 참여하면 인원은 1명, 건수는 여러 건${emMap ? ' · 취업자는 지금 재직·창업 중인 사람' : ''}</small></div>${yearChart(s.years, emMap)}</div>
-    <div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${progChart(s.progs)}</div>
+    ${bizGroups ? `<div class="panel"><div class="ph"><h2>사업별 참여자 · 취업률</h2><span class="toolbar"><small class="dim">${bizCfg?.mode === 'custom' ? '직접 고른 묶음' : bizCfg ? '모든 사업 · 연도별' : ''} · 중복 제외</small>${bizCfg && st.user.role !== 'viewer' ? '<button class="btn ghost sm" type="button" data-act="bg-edit">사업 묶음 편집</button>' : ''}</span></div>
+      <div style="max-height:560px;overflow:auto;padding-right:4px">${bizGroupChart(bizGroups)}</div></div>`
+      : `<div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${progChart(s.progs)}</div>`}
   </section>
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
     <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th><th>확인자 기준</th></tr></thead><tbody>
@@ -2892,6 +2904,70 @@ async function dashboardView(){
   </section>`;
 }
 // 프로그램별 참여자 가로 막대 (취업자는 초록으로 겹쳐 표시)
+// 대시보드에 보여 줄 사업 묶음 (사업명·프로그램명에 키워드가 모두 들어간 프로그램, 공백·하이픈 무시)
+const BIZ_GROUPS = [
+  {label:'2025 서울형 청년인턴 직무캠프', kw:['서울형청년인턴', '직무캠프'], year:2025},
+  {label:'2026 서울형 청년인턴 직무캠프', kw:['서울형청년인턴', '직무캠프'], year:2026},
+  {label:'관악 드림온 아카데미', kw:['관악드림온'], year:null}];
+function bizGroupChart(gs){
+  const max = Math.max(1, ...gs.map(g => g.n));
+  return `<div style="display:flex;flex-direction:column;gap:16px;margin-top:6px">${gs.map(g => g.progs ? `<div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-size:14.5px">${E(g.label)}</b><span class="dim" style="font-size:12px">${g.year || g.auto ? '' : '전 연도 · '}프로그램 ${fmtNum(g.progs)}개</span></div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;margin-top:8px">
+        <span style="display:block;position:relative;height:22px;border-radius:7px;background:var(--accent-soft);border:1px solid var(--accent);overflow:hidden;width:${Math.max(18, g.n / max * 100).toFixed(1)}%">
+          <span style="position:absolute;inset:0 auto 0 0;width:${g.n ? (g.emp / g.n * 100).toFixed(1) : 0}%;background:var(--lime);border-right:1px solid var(--lime-line)"></span></span>
+        <span style="display:inline-block;background:var(--lime);color:var(--lime-ink);border:1px solid var(--lime-line);border-radius:999px;padding:3px 12px;font-weight:800;font-size:15px" class="num">${pct2(g.emp, g.n)}</span></div>
+      <div style="font-size:13px;margin-top:6px">참여자 <b>${fmtNum(g.n)}</b>명 · 취업자 <b>${fmtNum(g.emp)}</b>명 <span class="dim">(재직 ${fmtNum(g.employed)} · 창업 ${fmtNum(g.startup)} · 미확인 ${fmtNum(g.unk)} · 확인자 기준 ${pct2(g.emp, g.n - g.unk)})</span></div></div>`
+    : `<div><b style="font-size:14.5px">${E(g.label)}</b><div class="dim" style="font-size:12.5px;margin-top:4px">일치하는 사업이 아직 없어요. 사업명이나 프로그램명에 '${E((g.kw || []).join("', '"))}'가 모두 들어간 참여 기록이 생기면 나타납니다${g.year ? ` (${g.year}년)` : ''}.</div></div>`).join('') || '<div class="empty">사업 참여 이력이 없습니다.</div>'}</div>
+    <div class="legend" style="margin-top:14px"><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>참여자</span><span><i style="background:var(--lime);border:1px solid var(--lime-line)"></i>취업자 (재직·창업)</span></div>`;
+}
+// 사업 묶음 편집 (26번 SQL)
+function bgModal(draft){
+  const d = draft || JSON.parse(JSON.stringify(st.bizCfg || {mode:'auto', groups:[]}));
+  if(d.mode === 'custom' && !(d.groups || []).length) d.groups = JSON.parse(JSON.stringify(BIZ_GROUPS));
+  st.bgDraft = d;
+  const years = [...new Set(store.programs().map(x => x.year))].sort((a, b) => b - a);
+  const bizs = [...new Set(store.programs().map(bizOf))].sort((a, b) => a.localeCompare(b, 'ko'));
+  const row = (g, i) => `<div style="display:grid;grid-template-columns:1.2fr 1.3fr 110px auto;gap:6px;align-items:center;margin-bottom:6px">
+      <input class="input" data-bg="${i}" data-k="label" value="${E(g.label || '')}" placeholder="보여 줄 이름" maxlength="40">
+      <input class="input" data-bg="${i}" data-k="kw" value="${E((g.kw || []).join(', '))}" placeholder="키워드 (쉼표로 여러 개)">
+      <select class="select" data-bg="${i}" data-k="year"><option value="">전 연도</option>${years.map(y => `<option value="${y}" ${+g.year === y ? 'selected' : ''}>${y}년</option>`).join('')}</select>
+      <button class="btn ghost sm" type="button" data-bg-del="${i}" aria-label="묶음 지우기">지우기</button></div>`;
+  modal(`<h3>사업 묶음 편집</h3><p>대시보드 '사업별 참여자 · 취업률'에 보여 줄 사업을 정합니다. 모든 관리자 화면에 똑같이 보여요.</p>
+    <form id="bgForm" novalidate>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:13.5px">
+        <label><input type="radio" name="bg-mode" value="auto" ${d.mode !== 'custom' ? 'checked' : ''}> 모든 사업 자동 (연도 · 사업명별)</label>
+        <label><input type="radio" name="bg-mode" value="custom" ${d.mode === 'custom' ? 'checked' : ''}> 직접 고른 묶음</label></div>
+      ${d.mode === 'custom' ? `<div class="dim" style="font-size:12px;margin-bottom:8px">사업명·프로그램명에 키워드가 <b>모두</b> 들어간 참여 기록을 묶어요 (띄어쓰기·'-' 무시). 연도를 '전 연도'로 두면 여러 해를 하나로 묶어요.</div>
+        <div style="display:grid;grid-template-columns:1.2fr 1.3fr 110px auto;gap:6px;font-size:12px;margin-bottom:4px" class="dim"><span>이름</span><span>키워드</span><span>연도</span><span></span></div>
+        <div style="max-height:46vh;overflow:auto">${d.groups.map(row).join('')}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button class="btn ghost sm" type="button" data-act="bg-add">+ 묶음 추가</button>
+          <select class="select" id="bg-from" style="width:auto;max-width:320px"><option value="">등록된 사업에서 추가…</option>${bizs.map(b => `<option value="${E(b)}">${E(b)}</option>`).join('')}</select></div>`
+      : '<div class="dim" style="font-size:12.5px">등록된 모든 사업을 연도 · 사업명별로 참여자가 많은 순서로 보여 줍니다.</div>'}
+      <div id="bg-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn" type="submit">저장</button></div></form>`);
+  const mb = $('#modal .mbox'); if(mb) mb.style.width = 'min(760px,100%)';
+}
+function bgRead(){ const d = st.bgDraft || {mode:'auto', groups:[]};
+  const m = document.querySelector('#bgForm input[name="bg-mode"]:checked'); if(m) d.mode = m.value;
+  document.querySelectorAll('#bgForm [data-bg]').forEach(el => { const g = d.groups[+el.dataset.bg]; if(!g) return; const k = el.dataset.k;
+    if(k === 'kw') g.kw = el.value.split(/[,，]/).map(x => x.trim()).filter(Boolean); else if(k === 'year') g.year = el.value ? +el.value : null; else g[k] = el.value; });
+  return d; }
+document.addEventListener('click', ev => { const t = ev.target; let el;
+  if(t.closest('[data-act="bg-edit"]')) return bgModal();
+  if(t.closest('[data-act="bg-add"]')){ const d = bgRead(); d.groups.push({label:'', kw:[], year:null}); return bgModal(d); }
+  if((el = t.closest('[data-bg-del]'))){ const d = bgRead(); d.groups.splice(+el.dataset.bgDel, 1); return bgModal(d); }
+});
+document.addEventListener('change', ev => { const t = ev.target;
+  if(t.matches('#bgForm input[name="bg-mode"]')){ const d = bgRead(); return bgModal(d); }
+  if(t.matches('#bg-from') && t.value){ const d = bgRead(); d.groups.push({label:t.value, kw:[t.value], year:null}); return bgModal(d); }
+});
+async function handleBgForm(f){
+  if(f.id !== 'bgForm') return false;
+  const d = bgRead();
+  try{ st.bizCfg = await store.setBizGroups({mode:d.mode, groups:d.mode === 'custom' ? d.groups : (st.bizCfg?.groups || [])}); closeModal(); toast('사업 묶음을 저장했습니다.'); renderMain(); }
+  catch(e){ $('#bg-err').innerHTML = `<div class="issues">${E(e.message)}</div>`; }
+  return true;
+}
 function progChart(ps){
   ps = (ps || []).slice(0, 10);
   if(!ps.length) return '<div class="empty">아직 등록된 사업 참여 이력이 없습니다.</div>';
@@ -3043,7 +3119,7 @@ async function dupView_old(){
   return `<div class="head"><div><h1>중복 확인</h1><p>STEP 3에서 통합 기능을 구현합니다. 현재 가상 데이터에 이름·생년월일이 같은 의심 쌍이 ${s.dups}건 있습니다.</p></div></div>
   <div class="panel"><p style="margin:0;color:var(--sub);font-size:13px;line-height:1.7">판단 기준: 휴대전화 일치(100점) → 이메일 일치(90점) → 이름+생년월일 일치(70점) → 이름만 일치(30점, 참고). 자동 통합은 하지 않고, 관리자가 확인한 뒤 남길 쪽을 고르면 참여·취업·상태 이력을 모두 옮기고 다른 쪽은 '통합됨'으로 보존합니다. 참여자 상세 화면의 기본 정보 탭 상단에서도 의심 대상을 확인할 수 있습니다.</p></div>`;
 }
-const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'집중 관리 대상 등록', blacklist_edit:'집중 관리 대상 사유 수정', blacklist_remove:'집중 관리 대상 해제', menu_labels:'메뉴 이름 변경', survey_field_links:'설문 문항 DB 연결', survey_field_links_apply:'지난 응답 DB 반영'};
+const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'집중 관리 대상 등록', blacklist_edit:'집중 관리 대상 사유 수정', blacklist_remove:'집중 관리 대상 해제', menu_labels:'메뉴 이름 변경', survey_field_links:'설문 문항 DB 연결', survey_field_links_apply:'지난 응답 DB 반영', biz_groups:'대시보드 사업 묶음 변경'};
 async function logsView(){
   const l = await store.auditLog();
   return `<div class="head"><div><h1>작업 기록</h1><p>로그인, 상세 조회, 수정, 다운로드가 자동으로 남습니다. 기록은 수정하거나 지울 수 없습니다. 최고관리자만 볼 수 있습니다.</p></div></div>
@@ -4078,6 +4154,7 @@ async function handleSubmit(f){
   if(await handleBlForm(f, fd)) return;
   if(await handleMenuForm(f, fd)) return;
   if(await handleFlForm(f)) return;
+  if(await handleBgForm(f)) return;
   if(await handleSurveyForm(f, fd)) return;
   if(await handleVtForm(f, fd)) return;
   if(f.id === 'loginForm'){
