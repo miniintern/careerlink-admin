@@ -1625,7 +1625,7 @@ async function mailComposeView(){
     ${d.use_db ? `<form class="toolbar" id="mailtarget" style="margin-top:8px">
       <select class="select" name="scope" aria-label="범위">${opt('all','전체 참여자',t.scope)}${opt('resp','조사에 응답한 참여자',t.scope)}</select>
       <select class="select" name="year" aria-label="사업 연도">${opt('all','사업 연도 전체',t.year)}${years.map(y => opt(y, y + '년', t.year)).join('')}</select>
-      <select class="select" name="biz" aria-label="사업명">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>${bizNotUI(t, bizs)}
+      <select class="select" name="biz" aria-label="사업명">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>${bizNotUI(t, bizs)}${surveyNotUI(t, null)}
       <select class="select" name="intent" aria-label="사후관리">${opt('all','사후관리 전체',t.intent)}${INTENTS.map(([v, l]) => opt(v, l, t.intent)).join('')}</select>
       <select class="select" name="seg" aria-label="구분">${opt('all','구직자·재직자 전체',t.seg)}${SEGS.map(([v, l]) => opt(v, l, t.seg)).join('')}</select>
       ${d.is_ad ? '' : `<select class="select" name="marketing" aria-label="마케팅 수신">${opt('all','마케팅 수신 전체',t.marketing)}${opt('Y','동의',t.marketing)}${opt('N','미동의',t.marketing)}${opt('none','선택 안 함',t.marketing)}</select>`}
@@ -2099,6 +2099,7 @@ function svEditor(d, c){
 
 async function svLinksTab(c){
   const s = st.sv, t = s.target, canEdit = st.user.role !== 'viewer';
+  if(!st.svRows) try{ await svList(); }catch{ st.svRows = []; }
   const tc = s.tcount = await store.surveyTargetCount(c.id, t);
   const r = await store.surveyLinks(c.id, s.lf, s.lpage, 50);
   const progs = store.programs(); const years = [...new Set(progs.map(x => x.year))].sort((a, b) => b - a);
@@ -2110,7 +2111,7 @@ async function svLinksTab(c){
     <form class="toolbar" id="svtarget">
       <select class="select" name="scope">${opt('all','전체 참여자',t.scope)}${opt('resp','조사에 응답한 적 있는 참여자',t.scope)}</select>
       <select class="select" name="year">${opt('all','사업 연도 전체',t.year)}${years.map(y => opt(y, y + '년', t.year)).join('')}</select>
-      <select class="select" name="biz">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>${bizNotUI(t, bizs)}
+      <select class="select" name="biz">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>${bizNotUI(t, bizs)}${surveyNotUI(t, c.id)}
       <select class="select" name="intent">${opt('all','사후관리 전체',t.intent)}${INTENTS.map(([v, l]) => opt(v, l, t.intent)).join('')}</select>
       <select class="select" name="seg">${opt('all','구직자·재직자 전체',t.seg)}${SEGS.map(([v, l]) => opt(v, l, t.seg)).join('')}</select>
       <select class="select" name="marketing">${opt('all','마케팅 수신 전체',t.marketing)}${opt('Y','동의',t.marketing)}${opt('N','미동의',t.marketing)}${opt('none','선택 안 함',t.marketing)}</select>
@@ -2601,10 +2602,22 @@ function bizNotUI(t, bizs){
     ${no.map((b, i) => `<span class="tag" style="font-size:12px;padding:4px 8px;display:inline-flex;gap:6px;align-items:center;background:var(--bad-soft);color:var(--bad)">− ${E(b)}<button type="button" data-bnot-del="${i}" aria-label="${E(b)} 다시 넣기" style="all:unset;cursor:pointer;font-weight:700">✕</button></span>`).join('')}`;
 }
 function bizNotChange(t, el){
+  if(el.name === 'survey_not_add'){ if(el.value) t.survey_not = [...(t.survey_not || []), +el.value]; return true; }
   if(el.name !== 'biz_not_add') return false;
   if(el.value){ t.biz_not = [...(t.biz_not || []), el.value]; }
   return true;
 }
+// 다른 설문 응답자 빼기 (30번 SQL)
+function surveyNotUI(t, curId){
+  const rows = (st.svRows || []).filter(x => !x.legacy && !x.deleted_at && x.id !== curId), no = t.survey_not || [];
+  if(!rows.length && !no.length) return '';
+  const title = id => (st.svRows || []).find(x => x.id === id)?.title || `설문 ${id}`;
+  return `<span style="flex-basis:100%;height:0"></span><select class="select" name="survey_not_add" aria-label="다른 설문 응답자 빼기"><option value="">다른 설문 응답자 빼기…</option>${rows.filter(x => !no.includes(x.id)).map(x => `<option value="${x.id}">${E(x.title)} (응답 ${fmtNum(x.responses || 0)})</option>`).join('')}</select>
+    ${no.map((id, i) => `<span class="tag" style="font-size:12px;padding:4px 8px;display:inline-flex;gap:6px;align-items:center;background:var(--bad-soft);color:var(--bad)">− ${E(title(id))} 응답자<button type="button" data-snot-del="${i}" aria-label="다시 넣기" style="all:unset;cursor:pointer;font-weight:700">✕</button></span>`).join('')}`;
+}
+document.addEventListener('click', ev => { const el = ev.target.closest('[data-snot-del]'); if(!el) return; const f = el.closest('form');
+  const t = f?.id === 'svtarget' ? st.sv.target : f?.id === 'mailtarget' ? st.md.target : null; if(!t) return;
+  t.survey_not = (t.survey_not || []).filter((_, i) => i !== +el.dataset.snotDel); renderMain(); });
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-bnot-del]'); if(!el) return; const f = el.closest('form');
   const t = f?.id === 'svtarget' ? st.sv.target : f?.id === 'mailtarget' ? st.md.target : null; if(!t) return;
   t.biz_not = (t.biz_not || []).filter((_, i) => i !== +el.dataset.bnotDel); renderMain(); });
