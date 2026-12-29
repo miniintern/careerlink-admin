@@ -866,6 +866,9 @@ function makeSupabaseStore(cfg){
     async getBizGroups(){ return rpc('get_biz_groups'); },
     async setBizGroups(cfg){ return rpc('set_biz_groups', {cfg}); },
     async rateAuto(){ return rpc('employment_rate_auto'); },
+    async bizList(){ return rpc('biz_list'); },
+    async bizRename(o, n){ const r = await rpc('biz_rename', {old_name:o, new_name:n}); await refreshCaches(); return r; },
+    async bizDelete(b, reason, withEnrolls){ const r = await rpc('biz_delete', {biz:b, reason, with_enrolls:!!withEnrolls}); await refreshCaches(); return r; },
     async list(f, sort, dir, page, size){ return rpc('search_participants', {f, sort, dir, page, size}); },
     async counts(f){ return rpc('status_counts', {f}); },
     async exportRows(f){
@@ -1045,7 +1048,7 @@ const EMP_COLS = ['code','name','status','program','emp_start','company','indust
    ===================================================================== */
 const blOf = id => store.bl ? store.bl(id) : null;
 const blBadge = id => { const b = blOf(id); return b ? ` <span class="badge b-bl" title="집중 관리 대상 · ${E(b.reason)}">집중 관리</span>` : ''; };
-const VIEWS = ['dashboard','people','employment','upload','duplicates','blacklist','surveys','aftercare','mail','links','values','backup','logs','accounts'];
+const VIEWS = ['dashboard','people','employment','upload','duplicates','blacklist','bizmanage','surveys','aftercare','mail','links','values','backup','logs','accounts'];
 const st = {
   user:null, view:'dashboard', loginErr:'', busy:false,
   f:{q:'', year:'all', biz:'all', program:'all', status:'all', job:'all', dup:''}, sort:'updated_at', dir:'desc', page:1, size:50,
@@ -1088,7 +1091,7 @@ function loginView(){
 // 메뉴 이름 (23번 SQL로 최고관리자가 바꿀 수 있음)
 const MENU_DEF = [
   ['g_status','현황',[['dashboard','통합 대시보드']]],
-  ['g_people','참여자 관리',[['people','참여자 통합 DB'],['employment','취업 현황 관리'],['upload','엑셀 업로드'],['duplicates','중복 확인'],['blacklist','집중 관리 대상','live']]],
+  ['g_people','참여자 관리',[['people','참여자 통합 DB'],['employment','취업 현황 관리'],['upload','엑셀 업로드'],['duplicates','중복 확인'],['blacklist','집중 관리 대상','live'],['bizmanage','사업명 관리','live']]],
   ['g_portal','참여자 페이지',[['surveys','설문 관리'],['aftercare','사후관리 참여자'],['mail','메일 보내기'],['links','계정 연결']],'live'],
   ['g_test','재직자 테스트',[['values','직업 가치관 검사']],'live'],
   ['g_ops','운영',[['backup','전체 백업','owner'],['logs','작업 기록','owner'],['accounts','관리자 계정','owner']]],
@@ -1127,7 +1130,7 @@ function sidebar(){
       ${nb('employment','취업 현황 관리')}
       ${nb('upload','엑셀 업로드')}
       ${nb('duplicates','중복 확인', st.dupCount ? `<span class="cnt">${st.dupCount}</span>` : '')}
-      ${store.live ? nb('blacklist','집중 관리 대상') : ''}
+      ${store.live ? nb('blacklist','집중 관리 대상') + nb('bizmanage','사업명 관리') : ''}
       ${store.live ? `<div class="grp">${E(ML('g_portal'))}</div>
       ${nb('surveys','설문 관리')}
       ${nb('aftercare','사후관리 참여자')}
@@ -1167,6 +1170,7 @@ async function renderMain(){
   else if(v === 'mail') m.innerHTML = await mailView();
   else if(v === 'values') m.innerHTML = await vtView();
   else if(v === 'blacklist') m.innerHTML = await blView();
+  else if(v === 'bizmanage') m.innerHTML = await bmView();
   const h1 = m.querySelector('.head h1'); if(h1 && MENU_DEFAULT[v] && h1.textContent.trim() === MENU_DEFAULT[v] && ML(v) !== MENU_DEFAULT[v]) h1.textContent = ML(v);
   }catch(e){ console.error(e); m.innerHTML = `<div class="head"><div><h1>화면을 불러오지 못했습니다</h1><p>${E(e.message || String(e))}</p></div></div><div class="panel"><p style="margin:0 0 12px;font-size:13px;color:var(--sub)">잠시 뒤 다시 시도해 주세요. 같은 문제가 계속되면 이 메시지를 캡처해 공유해 주세요.</p><button class="btn" type="button" data-act="retry">다시 시도</button></div>`; }
   let dc = st.dupCount; try{ dc = await store.dupCount(); }catch{}
@@ -2587,6 +2591,60 @@ function vtName(k){ for(const v of st.vt.vers || []){ const x = (v.config.values
 const vtNames = ks => (ks || []).map(vtName).join(', ');
 function vtBar(n, max, color){ return `<span style="display:inline-block;vertical-align:middle;height:10px;border-radius:99px;background:${color || 'var(--accent)'};width:${max ? Math.max(2, Math.round(n / max * 100)) : 0}%"></span>`; }
 
+// ===== 사업명 관리 (28번 SQL) =====
+async function bmView(){
+  if(!store.live) return notLive('사업명 관리');
+  let rows; try{ rows = await store.bizList(); }catch{ return `<div class="head"><div><h1>${E(ML('bizmanage'))}</h1><p>Supabase에 28_biz_manage.sql을 먼저 실행해 주세요.</p></div></div>`; }
+  st.bmRows = rows; const q = (st.bmq || '').trim(), canEdit = st.user.role !== 'viewer', owner = st.user.role === 'owner';
+  const list = q ? rows.filter(x => x.biz.includes(q)) : rows;
+  return `<div class="head"><div><h1>${E(ML('bizmanage'))}</h1><p>예전 엑셀로 들어간 사업명이나 쓰지 않는 이름을 정리합니다. <b>이름 바꾸기·옮기기</b>는 편집 권한 관리자, <b>삭제</b>는 최고관리자만 할 수 있고 모두 작업 기록에 남습니다.</p></div></div>
+  <div class="panel"><form class="toolbar" id="bmf" role="search"><input class="input search" name="q" value="${E(q)}" placeholder="사업명 검색"><button class="btn ghost sm" type="submit">검색</button></form>
+    <div class="tablebar"><span class="count"><b>${fmtNum(list.length)}</b>개 사업명</span></div>
+    ${list.length ? `<div class="tw"><table class="grid"><thead><tr><th>사업명</th><th>연도</th><th class="num">프로그램·기수</th><th class="num">참여자</th><th class="num">참여 기록</th><th></th></tr></thead><tbody>
+      ${list.map((x, i) => `<tr><td class="name">${E(x.biz)}</td><td>${(x.years || []).join(', ')}</td><td class="num">${fmtNum(x.progs)}개</td><td class="num">${fmtNum(x.people)}명</td><td class="num">${fmtNum(x.enrolls)}건</td>
+        <td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-bm-ren="${rows.indexOf(x)}" style="margin-right:6px">이름 바꾸기·옮기기</button>` : ''}${owner ? `<button class="btn ghost sm" type="button" data-bm-del="${rows.indexOf(x)}" style="color:var(--bad)">삭제</button>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">사업명이 없습니다.</div>'}</div>`;
+}
+function bmRenModal(x, forDelete){
+  const others = (st.bmRows || []).filter(y => y.biz !== x.biz).map(y => y.biz);
+  modal(`<h3>${forDelete ? '다른 사업으로 옮긴 뒤 정리' : '이름 바꾸기 · 다른 사업으로 옮기기'}</h3><p><b>${E(x.biz)}</b> (프로그램 ${fmtNum(x.progs)}개 · 참여 기록 ${fmtNum(x.enrolls)}건)</p>
+    <form id="bmRenForm" data-old="${E(x.biz)}" novalidate><div class="f wide"><label for="bm-new">새 사업명 또는 옮길 사업명</label><input class="input" id="bm-new" name="nw" list="bm-list" maxlength="100" placeholder="예: 관악드림온 아카데미">
+      <datalist id="bm-list">${others.map(b => `<option value="${E(b)}">`).join('')}</datalist></div>
+    <p class="dim" style="font-size:12.5px;margin:6px 0 0">이미 있는 사업명을 적으면 그 사업으로 합쳐져요. 같은 연도에 같은 이름의 프로그램이 있으면 하나로 합치고, 같은 사람이 양쪽에 있으면 참여 기록 1건만 남깁니다. 참여자 정보·취업 정보는 그대로예요.</p>
+    <div id="bm-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn" type="submit">바꾸기</button></div></form>`);
+}
+function bmDelModal(x){
+  if(!x.enrolls) return modal(`<h3>사업명 삭제</h3><p><b>${E(x.biz)}</b>에는 참여 기록이 없어요. 프로그램 ${fmtNum(x.progs)}개와 함께 지웁니다.</p>
+    <form id="bmDelForm" data-biz="${E(x.biz)}" novalidate><div class="f wide"><label for="bm-reason">삭제 사유 *</label><input class="input" id="bm-reason" name="reason" maxlength="300" placeholder="예: 쓰지 않는 예전 사업명"></div>
+    <div id="bm-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn danger" type="submit">삭제</button></div></form>`);
+  modal(`<h3>사업명 삭제</h3><p><b>${E(x.biz)}</b>에 참여자 ${fmtNum(x.people)}명의 참여 기록 ${fmtNum(x.enrolls)}건이 있어요. 어떻게 할까요?</p>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <button class="btn ghost" type="button" data-bm-move="${(st.bmRows || []).indexOf(x)}" style="text-align:left;justify-content:flex-start">다른 사업으로 옮기기 (추천) <span class="dim" style="font-weight:400">— 참여 기록을 살리고 이 사업명만 없어져요</span></button>
+      <form id="bmDelForm" data-biz="${E(x.biz)}" data-with="1" novalidate style="border:1px solid var(--bad);border-radius:12px;padding:12px">
+        <b style="color:var(--bad)">참여 기록까지 삭제</b><p class="dim" style="font-size:12.5px;margin:4px 0 8px">참여 기록 ${fmtNum(x.enrolls)}건을 함께 지웁니다. 이 사업에만 참여한 사람은 참여 사업이 0개가 돼요(참여자 본인 정보는 남음). 지운 내용은 작업 기록에 남습니다.</p>
+        <div class="f wide"><label for="bm-confirm">확인을 위해 사업명을 그대로 적어 주세요</label><input class="input" id="bm-confirm" name="confirm" placeholder="${E(x.biz)}"></div>
+        <div class="f wide"><label for="bm-reason">삭제 사유 *</label><input class="input" id="bm-reason" name="reason" maxlength="300" placeholder="예: 예전 엑셀로 잘못 들어간 사업명"></div>
+        <div id="bm-err"></div><div class="acts" style="margin-top:10px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn danger" type="submit">참여 기록까지 삭제</button></div></form></div>`);
+}
+document.addEventListener('click', ev => { const t = ev.target; let el;
+  if((el = t.closest('[data-bm-ren]'))) return bmRenModal(st.bmRows[+el.dataset.bmRen]);
+  if((el = t.closest('[data-bm-del]'))) return bmDelModal(st.bmRows[+el.dataset.bmDel]);
+  if((el = t.closest('[data-bm-move]'))) return bmRenModal(st.bmRows[+el.dataset.bmMove], true);
+});
+async function handleBmForm(f, fd){
+  if(f.id === 'bmf'){ st.bmq = String(fd.get('q') || '').trim(); renderMain(); return true; }
+  const err = m => { $('#bm-err').innerHTML = `<div class="issues">${E(m)}</div>`; };
+  if(f.id === 'bmRenForm'){ const o = f.dataset.old, n = String(fd.get('nw') || '').trim(); if(!n) { err('사업명을 적어 주세요.'); return true; }
+    const exists = (st.bmRows || []).some(y => y.biz === n);
+    if(exists && !f.dataset.ok){ f.dataset.ok = '1'; err(`'${n}'은(는) 이미 있는 사업명이에요. [바꾸기]를 한 번 더 누르면 '${o}'의 참여 기록이 '${n}'(으)로 합쳐집니다.`); return true; }
+    try{ const r = await store.bizRename(o, n); closeModal(); toast(`'${o}' → '${n}' 완료${r.moved ? ` · 참여 기록 ${fmtNum(r.moved)}건 옮김` : ''}${r.dup_removed ? ` · 중복 ${fmtNum(r.dup_removed)}건 정리` : ''}`); renderMain(); }catch(e){ err(e.message); } return true; }
+  if(f.id === 'bmDelForm'){ const b = f.dataset.biz, withE = !!f.dataset.with, reason = String(fd.get('reason') || '').trim();
+    if(withE && String(fd.get('confirm') || '').trim() !== b){ err('사업명을 똑같이 적어 주세요.'); return true; }
+    if(!reason){ err('삭제 사유를 적어 주세요.'); return true; }
+    try{ const r = await store.bizDelete(b, reason, withE); closeModal(); toast(`'${b}'을(를) 삭제했습니다${r.enrollments ? ` · 참여 기록 ${fmtNum(r.enrollments)}건` : ''}.`); renderMain(); }catch(e){ err(e.message); } return true; }
+  return false;
+}
+
 // ===== 집중 관리 대상 (22번 SQL) =====
 async function blView(){
   if(!store.live) return notLive('집중 관리 대상');
@@ -3160,7 +3218,7 @@ async function dupView_old(){
   return `<div class="head"><div><h1>중복 확인</h1><p>STEP 3에서 통합 기능을 구현합니다. 현재 가상 데이터에 이름·생년월일이 같은 의심 쌍이 ${s.dups}건 있습니다.</p></div></div>
   <div class="panel"><p style="margin:0;color:var(--sub);font-size:13px;line-height:1.7">판단 기준: 휴대전화 일치(100점) → 이메일 일치(90점) → 이름+생년월일 일치(70점) → 이름만 일치(30점, 참고). 자동 통합은 하지 않고, 관리자가 확인한 뒤 남길 쪽을 고르면 참여·취업·상태 이력을 모두 옮기고 다른 쪽은 '통합됨'으로 보존합니다. 참여자 상세 화면의 기본 정보 탭 상단에서도 의심 대상을 확인할 수 있습니다.</p></div>`;
 }
-const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'집중 관리 대상 등록', blacklist_edit:'집중 관리 대상 사유 수정', blacklist_remove:'집중 관리 대상 해제', menu_labels:'메뉴 이름 변경', survey_field_links:'설문 문항 DB 연결', survey_field_links_apply:'지난 응답 DB 반영', biz_groups:'대시보드 사업 묶음 변경'};
+const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'집중 관리 대상 등록', blacklist_edit:'집중 관리 대상 사유 수정', blacklist_remove:'집중 관리 대상 해제', biz_rename:'사업명 변경·옮기기', biz_delete:'사업명 삭제', menu_labels:'메뉴 이름 변경', survey_field_links:'설문 문항 DB 연결', survey_field_links_apply:'지난 응답 DB 반영', biz_groups:'대시보드 사업 묶음 변경'};
 async function logsView(){
   const l = await store.auditLog();
   return `<div class="head"><div><h1>작업 기록</h1><p>로그인, 상세 조회, 수정, 다운로드가 자동으로 남습니다. 기록은 수정하거나 지울 수 없습니다. 최고관리자만 볼 수 있습니다.</p></div></div>
@@ -4196,6 +4254,7 @@ async function handleSubmit(f){
   if(await handleMenuForm(f, fd)) return;
   if(await handleFlForm(f)) return;
   if(await handleBgForm(f)) return;
+  if(await handleBmForm(f, fd)) return;
   if(await handleSurveyForm(f, fd)) return;
   if(await handleVtForm(f, fd)) return;
   if(f.id === 'loginForm'){
