@@ -1625,7 +1625,7 @@ async function mailComposeView(){
     ${d.use_db ? `<form class="toolbar" id="mailtarget" style="margin-top:8px">
       <select class="select" name="scope" aria-label="범위">${opt('all','전체 참여자',t.scope)}${opt('resp','조사에 응답한 참여자',t.scope)}</select>
       <select class="select" name="year" aria-label="사업 연도">${opt('all','사업 연도 전체',t.year)}${years.map(y => opt(y, y + '년', t.year)).join('')}</select>
-      <select class="select" name="biz" aria-label="사업명">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>
+      <select class="select" name="biz" aria-label="사업명">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>${bizNotUI(t, bizs)}
       <select class="select" name="intent" aria-label="사후관리">${opt('all','사후관리 전체',t.intent)}${INTENTS.map(([v, l]) => opt(v, l, t.intent)).join('')}</select>
       <select class="select" name="seg" aria-label="구분">${opt('all','구직자·재직자 전체',t.seg)}${SEGS.map(([v, l]) => opt(v, l, t.seg)).join('')}</select>
       ${d.is_ad ? '' : `<select class="select" name="marketing" aria-label="마케팅 수신">${opt('all','마케팅 수신 전체',t.marketing)}${opt('Y','동의',t.marketing)}${opt('N','미동의',t.marketing)}${opt('none','선택 안 함',t.marketing)}</select>`}
@@ -1783,6 +1783,7 @@ document.addEventListener('change', ev => {
   if(ev.target.id === 'mail-extraok'){ st.md.extra_ok = ev.target.checked; return refreshMailCount(); }
   if(ev.target.id === 'mail-xlsx'){ const fl = ev.target.files?.[0]; ev.target.value = ''; if(fl) importExtraFile(fl).catch(e => toast('파일을 읽지 못했습니다: ' + e.message)); return; }
   if(ev.target.name === 'mail-ad'){ st.md.is_ad = ev.target.value === '1'; if(st.md.is_ad) st.md.target.marketing = 'all'; return renderMain(); }
+  if(ev.target.closest('form')?.id === 'mailtarget' && bizNotChange(st.md.target, ev.target)) return renderMain();
   if(ev.target.closest('form')?.id === 'mailtarget'){ st.md.target[ev.target.name] = ev.target.value; if(ev.target.name === 'year') st.md.target.biz = 'all'; return renderMain(); }
 });
 async function handleMailForm(f, fd){
@@ -2109,7 +2110,7 @@ async function svLinksTab(c){
     <form class="toolbar" id="svtarget">
       <select class="select" name="scope">${opt('all','전체 참여자',t.scope)}${opt('resp','조사에 응답한 적 있는 참여자',t.scope)}</select>
       <select class="select" name="year">${opt('all','사업 연도 전체',t.year)}${years.map(y => opt(y, y + '년', t.year)).join('')}</select>
-      <select class="select" name="biz">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>
+      <select class="select" name="biz">${opt('all','사업 전체',t.biz)}${bizs.map(b => opt(b, b, t.biz)).join('')}</select>${bizNotUI(t, bizs)}
       <select class="select" name="intent">${opt('all','사후관리 전체',t.intent)}${INTENTS.map(([v, l]) => opt(v, l, t.intent)).join('')}</select>
       <select class="select" name="seg">${opt('all','구직자·재직자 전체',t.seg)}${SEGS.map(([v, l]) => opt(v, l, t.seg)).join('')}</select>
       <select class="select" name="marketing">${opt('all','마케팅 수신 전체',t.marketing)}${opt('Y','동의',t.marketing)}${opt('N','미동의',t.marketing)}${opt('none','선택 안 함',t.marketing)}</select>
@@ -2511,6 +2512,7 @@ document.addEventListener('change', ev => {
   if(t.name === 'svx-mode'){ st.svExp.mode = t.value; return svExportModal(); }
   if(t.dataset?.svxG !== undefined){ st.svExp.groups[t.dataset.svxG] = t.value; return; }
   if(t.id === 'sv-aver'){ st.sv.aver = t.value; st.sv.apage = 1; return renderMain(); }
+  if(t.closest('form')?.id === 'svtarget' && bizNotChange(st.sv.target, t)) return renderMain();
   if(t.closest('form')?.id === 'svtarget'){ st.sv.target[t.name] = t.value; if(t.name === 'year') st.sv.target.biz = 'all'; return renderMain(); }
 });
 // 글자 꾸미기: 문항 제목·설명·안내 문구는 '바로 보이는 편집 칸'(contenteditable). 저장은 [빨강]…[/빨강] 같은 기호 글로 함
@@ -2590,6 +2592,22 @@ function vtCfg(){ const vs = st.vt.vers || []; return (vs.find(v => v.status ===
 function vtName(k){ for(const v of st.vt.vers || []){ const x = (v.config.values || []).find(y => y.key === k); if(x) return x.name; } return k; }
 const vtNames = ks => (ks || []).map(vtName).join(', ');
 function vtBar(n, max, color){ return `<span style="display:inline-block;vertical-align:middle;height:10px;border-radius:99px;background:${color || 'var(--accent)'};width:${max ? Math.max(2, Math.round(n / max * 100)) : 0}%"></span>`; }
+
+// 대상 조건: 뺄 사업 (29번 SQL) — 사업 전체일 때만
+function bizNotUI(t, bizs){
+  if(t.biz && t.biz !== 'all') return '';
+  const no = t.biz_not || [];
+  return `<select class="select" name="biz_not_add" aria-label="뺄 사업 추가"><option value="">뺄 사업 추가…</option>${bizs.filter(b => !no.includes(b)).map(b => `<option value="${E(b)}">${E(b)}</option>`).join('')}</select>
+    ${no.map((b, i) => `<span class="tag" style="font-size:12px;padding:4px 8px;display:inline-flex;gap:6px;align-items:center;background:var(--bad-soft);color:var(--bad)">− ${E(b)}<button type="button" data-bnot-del="${i}" aria-label="${E(b)} 다시 넣기" style="all:unset;cursor:pointer;font-weight:700">✕</button></span>`).join('')}`;
+}
+function bizNotChange(t, el){
+  if(el.name !== 'biz_not_add') return false;
+  if(el.value){ t.biz_not = [...(t.biz_not || []), el.value]; }
+  return true;
+}
+document.addEventListener('click', ev => { const el = ev.target.closest('[data-bnot-del]'); if(!el) return; const f = el.closest('form');
+  const t = f?.id === 'svtarget' ? st.sv.target : f?.id === 'mailtarget' ? st.md.target : null; if(!t) return;
+  t.biz_not = (t.biz_not || []).filter((_, i) => i !== +el.dataset.bnotDel); renderMain(); });
 
 // ===== 사업명 관리 (28번 SQL) =====
 async function bmView(){
