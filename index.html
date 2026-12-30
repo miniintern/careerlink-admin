@@ -94,6 +94,7 @@ h1,h2,h3{text-wrap:balance;margin:0}
 
 /* KPI */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpis.k5{grid-template-columns:repeat(5,minmax(0,1fr))}
 .kpi{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:4px;text-align:left}
 button.kpi:hover{border-color:var(--accent)}
 .kpi .lbl{font-size:12.5px;color:var(--sub)}
@@ -346,7 +347,7 @@ table.afm th[scope=row]{text-align:left;font-weight:600;white-space:nowrap}
 
 @media (max-width:1100px){.opts{grid-template-columns:1fr}.result{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:820px){.dup .cmp{grid-template-columns:1fr}.dup .side + .side{border-left:0;border-top:1px solid var(--line)}.result{grid-template-columns:1fr 1fr}}
-@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:1fr 1fr}}
+@media (max-width:1100px){.kpis,.kpis.k5{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:1fr 1fr}}
 @media (max-width:820px){
   .shell{grid-template-columns:minmax(0,1fr)}
   .side{position:static;padding:12px}
@@ -869,6 +870,7 @@ function makeSupabaseStore(cfg){
     async bizList(){ return rpc('biz_list'); },
     async coList(f, page, size){ return rpc('company_list', {f, page, size}); },
     async coBizs(){ return rpc('company_bizs'); },
+    async coStats(){ return rpc('company_stats'); },
     async coGet(cid){ return rpc('company_get', {cid}); },
     async coSave(c){ return rpc('company_save', {c}); },
     async coContactSave(c){ return rpc('company_contact_save', {c}); },
@@ -2644,8 +2646,10 @@ document.addEventListener('click', ev => { const el = ev.target.closest('[data-b
   t.biz_not = (t.biz_not || []).filter((_, i) => i !== +el.dataset.bnotDel); renderMain(); });
 
 // ===== 기업 관리 (32번 SQL) =====
-const CO_STAGE = {contacted:'섭외만', joined:'사업 참여', matched:'인턴 매칭'};
-const CO_STAGE_CLS = {contacted:'background:var(--surface-2);color:var(--sub)', joined:'background:var(--accent-soft);color:var(--accent-deep)', matched:'background:var(--lime);color:var(--lime-ink)'};
+const CO_STAGE = {contacted:'섭외만', joined:'사업 참여', matched:'인턴 매칭', hired:'채용 연계'};
+// 채용 연계 인원 = 전환 칸 (비어 있으면 정규직 + 계약직 + 인턴 연장)
+const coHired = g => Math.max(+g.converted || 0, (+g.regular || 0) + (+g.contract || 0) + (+g.extended || 0));
+const CO_STAGE_CLS = {contacted:'background:var(--surface-2);color:var(--sub)', joined:'background:var(--accent-soft);color:var(--accent-deep)', matched:'background:var(--lime);color:var(--lime-ink)', hired:'background:var(--lime-ink);color:var(--lime)'};
 const coChip = s => s ? `<span class="tag" style="font-size:11.5px;${CO_STAGE_CLS[s]}">${CO_STAGE[s]}</span>` : '<span class="dim" style="font-size:12px">-</span>';
 const CO_TYPES = ['대기업','1000대기업','중견기업','중소기업','스타트업','외국계 기업','공공기관','비영리'];
 st.co = {f:{q:'', year:'', biz:'', stage:'', type:''}, page:1};
@@ -2662,7 +2666,10 @@ async function coView(){
   const tile = (key, l, n, style) => `<button type="button" class="kpi" data-co-stage="${key}" style="${f.stage === key ? 'outline:2px solid var(--accent);' : ''}${style || ''}"><span class="lbl">${l}</span><strong>${fmtNum(n)}곳</strong></button>`;
   return `<div class="head"><div><h1>${E(ML('companies'))}</h1><p>섭외·사업 참여·인턴 매칭 기업을 사업별로 관리합니다. 한 기업이 여러 해·여러 사업에 참여할 수 있고, 담당자가 바뀌면 이전 담당자는 이력으로 남습니다.</p></div>
     <span class="toolbar">${canEdit ? '<button class="btn ghost" type="button" data-act="co-upload">엑셀 업로드</button>' : ''}<button class="btn ghost" type="button" data-act="co-xlsx" ${r.total ? '' : 'disabled'}>엑셀 다운로드</button>${canEdit ? '<button class="btn" type="button" data-act="co-new">+ 기업 등록</button>' : ''}</span></div>
-  <section class="kpis">${tile('', f.year || f.biz ? '조건에 맞는 기업' : '전체 기업', k.all)}${tile('contacted', '섭외만 (사업 미참여)', k.contacted)}${tile('joined', '사업 참여 · 인턴 미매칭', k.joined)}${tile('matched', '사업 참여 · 인턴 매칭', k.matched, f.stage === 'matched' ? '' : 'background:linear-gradient(160deg,var(--surface),#f8ffd6)')}</section>
+  <section class="kpis k5">${tile('', f.year || f.biz ? '조건에 맞는 기업' : '전체 기업', k.all)}${tile('contacted', '섭외만 (사업 미참여)', k.contacted)}${tile('joined', '사업 참여 · 인턴 미매칭', k.joined)}${tile('matched', '인턴 매칭 · 채용 전', k.matched, f.stage === 'matched' ? '' : 'background:linear-gradient(160deg,var(--surface),#f8ffd6)')}${tile('hired', '인턴 매칭 · 채용 연계', k.hired || 0, 'background:var(--lime);border-color:var(--lime-line)')}</section>
+  ${r.sums && r.sums.interns ? `<div class="panel" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13.5px;padding:10px 14px"><span>인턴십 <b>${fmtNum(r.sums.interns)}</b>명</span><span class="dim">→</span>
+    <span>채용 연계 <b>${fmtNum(r.sums.hired)}</b>명 <span class="dim">(정규직 ${fmtNum(r.sums.regular)} · 계약직 ${fmtNum(r.sums.contract)} · 인턴 연장 ${fmtNum(r.sums.extended)})</span></span>
+    <span style="background:var(--lime);color:var(--lime-ink);border:1px solid var(--lime-line);border-radius:999px;padding:2px 12px;font-weight:800">전환율 ${pct2(r.sums.hired, r.sums.interns)}</span><span class="dim" style="font-size:12px">미전환 ${fmtNum(r.sums.not_converted)}명${f.year || f.biz ? ' · 고른 연도·사업 기준' : ''}</span></div>` : ''}
   <div class="panel"><form class="toolbar" id="cof" role="search">
       <input class="input search" name="q" value="${E(f.q)}" placeholder="기업명 · 업종 · 소재지 · 담당자">
       <select class="select" name="year" aria-label="연도">${opt('', '전체 연도', f.year)}${(meta.years || []).map(y => opt(y, y + '년', f.year)).join('')}</select>
@@ -2674,7 +2681,7 @@ async function coView(){
     ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>기업명</th><th>기업 형태</th><th>업종</th><th>소재지</th><th>사업 참여</th><th>현재 담당자</th><th>단계</th></tr></thead><tbody>
       ${r.rows.map(x => `<tr data-co="${x.id}"><td class="name">${E(x.name)}</td><td>${(x.types || []).map(t => `<span class="tag" style="font-size:11px;margin:1px">${E(t)}</span>`).join('') || '<span class="dim">-</span>'}</td>
         <td style="max-width:180px;white-space:normal;font-size:12.5px">${E(x.industry || '')}</td><td style="font-size:12.5px">${E(x.region || '')}</td>
-        <td style="white-space:normal;max-width:300px">${(x.engs || []).map(g => `<span class="tag" style="font-size:11px;margin:1px;${CO_STAGE_CLS[g.stage]}">${g.year || ''} ${E(g.biz || '섭외')}${g.interns ? ` · ${g.interns}명` : ''}</span>`).join('') || '<span class="dim">-</span>'}</td>
+        <td style="white-space:normal;max-width:300px">${(x.engs || []).map(g => `<span class="tag" style="font-size:11px;margin:1px;${CO_STAGE_CLS[g.stage]}">${g.year || ''} ${E(g.biz || '섭외')}${g.interns ? ` · 인턴 ${g.interns}` : ''}${g.hired ? ` → 채용 ${g.hired}` : ''}</span>`).join('') || '<span class="dim">-</span>'}</td>
         <td style="font-size:12.5px">${x.contact ? `${E(x.contact.name || '')}<br><span class="dim">${E((x.contact.phone || x.contact.email || '').split('/')[0])}</span>` : '<span class="dim">-</span>'}</td><td>${coChip(x.stage)}</td></tr>`).join('')}
     </tbody></table></div>${pager(r.total, st.co.page, 50, 'data-co-page', '곳')}` : '<div class="empty">조건에 맞는 기업이 없습니다. 위에서 [엑셀 업로드]나 [+ 기업 등록]으로 시작하세요.</div>'}</div>`;
 }
@@ -2716,9 +2723,9 @@ function coModal(){
     const years = [...new Set([new Date().getFullYear() + 1, new Date().getFullYear(), ...((st.co.meta || {}).years || [])])].sort((a, b) => b - a);
     const bz = [...new Set([...((st.co.meta || {}).eng || []), ...((st.co.meta || {}).programs || [])])].sort((a, b) => a.localeCompare(b, 'ko'));
     const num = (k, l) => `<div class="f"><label>${l}</label><input class="input" name="${k}" type="number" min="0" max="9999" value="${ge?.[k] ?? ''}"></div>`;
-    body = `${(c.engs || []).length ? `<div class="tw"><table class="grid"><thead><tr><th>연도</th><th>사업</th><th>단계</th><th>섭외일</th><th>참여기간</th><th class="num">인턴</th><th class="num">전환</th><th></th></tr></thead><tbody>
+    body = `${(c.engs || []).length ? `<div class="tw"><table class="grid"><thead><tr><th>연도</th><th>사업</th><th>단계</th><th>섭외일</th><th>참여기간</th><th class="num">인턴</th><th class="num">채용 연계</th><th class="num">정규직</th><th class="num">계약직</th><th class="num">인턴 연장</th><th></th></tr></thead><tbody>
         ${c.engs.map(g => `<tr><td class="num">${g.year || '-'}</td><td class="name">${E(g.biz || '(사업 미참여)')}</td><td>${coChip(g.stage)}${g.stage_manual ? ' <span class="dim" style="font-size:11px">직접</span>' : ''}</td><td class="num">${g.outreach_date ? fmtD(g.outreach_date) : E(g.outreach_raw || '')}</td><td style="font-size:12.5px">${E(g.period || '')}</td>
-          <td class="num">${g.interns ?? ''}</td><td class="num">${g.converted ?? ''}</td><td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-co-gedit="${g.id}">고치기</button><button class="btn ghost sm" type="button" data-co-gdel="${g.id}" style="color:var(--bad)">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">아직 사업 참여 기록이 없어요.</div>'}
+          <td class="num">${g.interns ?? ''}</td><td class="num"><b>${coHired(g) || (g.interns ? 0 : '')}</b></td><td class="num">${g.regular ?? ''}</td><td class="num">${g.contract ?? ''}</td><td class="num">${g.extended ?? ''}</td><td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-co-gedit="${g.id}">고치기</button><button class="btn ghost sm" type="button" data-co-gdel="${g.id}" style="color:var(--bad)">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">아직 사업 참여 기록이 없어요.</div>'}
       ${canEdit ? (ge ? `<form id="coEngForm" novalidate style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px"><b style="font-size:13.5px">${ge.id ? '참여 기록 고치기' : '사업별 참여 추가'}</b>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px">
           <div class="f"><label>연도</label><select class="select" name="year">${years.map(y => `<option value="${y}" ${+ge.year === y ? 'selected' : ''}>${y}년</option>`).join('')}</select></div>
@@ -2727,10 +2734,10 @@ function coModal(){
           <div class="f"><label>섭외일</label><input class="input" name="outreach_date" type="date" value="${E(ge.outreach_date || '')}"></div>
           <div class="f" style="grid-column:span 2"><label>참여기간</label><input class="input" name="period" value="${E(ge.period || '')}" maxlength="100" placeholder="예: 2026-04-24 ~ 2026-05-31"></div>
           <div class="f"><label>모집직무</label><input class="input" name="jobs" value="${E(ge.jobs || '')}" maxlength="300"></div>
-          ${num('interns', '인턴십 인원')}${num('not_converted', '미전환')}${num('converted', '전환')}${num('regular', '정규직')}${num('contract', '계약직')}${num('extended', '인턴 연장')}
+          ${num('interns', '인턴십 인원')}${num('not_converted', '미전환')}${num('converted', '전환 (채용 연계)')}${num('regular', '정규직')}${num('contract', '계약직')}${num('extended', '인턴 연장')}
           <div class="f" style="grid-column:span 2"><label>기타</label><input class="input" name="etc" value="${E(ge.etc || '')}" maxlength="300"></div>
           <div class="f" style="grid-column:1/-1"><label>메모</label><input class="input" name="note" value="${E(ge.note || '')}" maxlength="500"></div></div>
-        <p class="dim" style="font-size:12px;margin:6px 0 0">단계 '자동': 사업명이 없으면 섭외만, 있으면 사업 참여, 인턴십 인원이 1명 이상이면 인턴 매칭.</p>
+        <p class="dim" style="font-size:12px;margin:6px 0 0">단계 '자동': 사업명이 없으면 섭외만, 있으면 사업 참여, 인턴십 인원이 1명 이상이면 인턴 매칭, 채용 연계 인원이 1명 이상이면 채용 연계. 채용 연계 인원은 '전환' 칸이고, 비워 두면 정규직 + 계약직 + 인턴 연장으로 셉니다.</p>
         <div id="co-err"></div><div class="acts" style="margin-top:8px"><button class="btn ghost" type="button" data-act="co-gedit-cancel">취소</button><button class="btn" type="submit">저장</button></div></form>`
         : '<div style="margin-top:10px"><button class="btn ghost" type="button" data-act="co-gnew">+ 사업별 참여 추가</button></div>') : ''}`;
   }
@@ -2786,12 +2793,12 @@ async function coFile(file){
   try{
     const wb = XLSX.read(await file.arrayBuffer(), {type:'array', cellDates:true}); const p = coParse(wb); st.co.imp = p;
     const keys = new Set(p.rows.map(x => x.name.replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase()));
-    const ec = p.rows.reduce((s, x) => s + x.engs.length, 0), byS = {contacted:0, joined:0, matched:0};
-    p.rows.forEach(x => x.engs.forEach(e => { byS[+e.interns > 0 ? 'matched' : e.biz ? 'joined' : 'contacted']++; }));
+    const ec = p.rows.reduce((s, x) => s + x.engs.length, 0), byS = {contacted:0, joined:0, matched:0, hired:0};
+    p.rows.forEach(x => x.engs.forEach(e => { byS[coHired(e) > 0 ? 'hired' : +e.interns > 0 ? 'matched' : e.biz ? 'joined' : 'contacted']++; }));
     $('#co-prev').innerHTML = `<div class="okbox" style="font-size:13px;line-height:1.8;padding:10px 12px;border-radius:10px">행 <b>${fmtNum(p.rows.length)}</b>개 · 기업 <b>${fmtNum(keys.size)}</b>곳 · 사업별 참여 기록 <b>${fmtNum(ec)}</b>건
-        (섭외만 ${fmtNum(byS.contacted)} · 사업 참여 ${fmtNum(byS.joined)} · 인턴 매칭 ${fmtNum(byS.matched)})${p.skipped.length ? `<br><span style="color:var(--warn)">기업명이 없어 건너뛰는 행 ${p.skipped.length}개 (${p.skipped.slice(0, 8).join(', ')}${p.skipped.length > 8 ? ' …' : ''}행)</span>` : ''}</div>
+        (섭외만 ${fmtNum(byS.contacted)} · 사업 참여 ${fmtNum(byS.joined)} · 인턴 매칭 ${fmtNum(byS.matched)} · 채용 연계 ${fmtNum(byS.hired)})${p.skipped.length ? `<br><span style="color:var(--warn)">기업명이 없어 건너뛰는 행 ${p.skipped.length}개 (${p.skipped.slice(0, 8).join(', ')}${p.skipped.length > 8 ? ' …' : ''}행)</span>` : ''}</div>
       <div class="tw" style="max-height:300px;margin-top:8px"><table class="grid"><thead><tr><th>행</th><th>기업명</th><th>기업 형태</th><th>사업별 참여</th></tr></thead><tbody>
-      ${p.rows.slice(0, 30).map(x => `<tr><td class="num">${x.rowNo}</td><td class="name">${E(x.name)}</td><td style="font-size:12px">${E(x.types.join(', '))}</td><td style="font-size:12px;white-space:normal">${x.engs.map(e => `${e.year || '?'} ${E(e.biz || '섭외만')}${+e.interns > 0 ? ` · 인턴 ${e.interns}명` : ''}`).join('<br>')}</td></tr>`).join('')}
+      ${p.rows.slice(0, 30).map(x => `<tr><td class="num">${x.rowNo}</td><td class="name">${E(x.name)}</td><td style="font-size:12px">${E(x.types.join(', '))}</td><td style="font-size:12px;white-space:normal">${x.engs.map(e => `${e.year || '?'} ${E(e.biz || '섭외만')}${+e.interns > 0 ? ` · 인턴 ${e.interns}명` : ''}${coHired(e) ? ` → 채용 연계 ${coHired(e)}명` : ''}`).join('<br>')}</td></tr>`).join('')}
       </tbody></table></div>${p.rows.length > 30 ? `<p class="dim" style="font-size:12px;margin:4px 0 0">처음 30행만 보여요.</p>` : ''}`;
     document.querySelector('[data-act="co-import"]').disabled = !p.rows.length;
   }catch(e){ err(e.message); }
@@ -2806,7 +2813,7 @@ async function coExport(){
   const r = await store.coList(st.co.f, 1, 2000), data = [];
   for(const x of r.rows){ const engs = x.engs.length ? x.engs : [{}];
     engs.forEach(g => data.push({'기업명':x.name, '기업 형태':(x.types || []).join(', '), '업종':x.industry || '', '소재지':x.region || '', '홈페이지':x.homepage || '',
-      '현재 담당자':x.contact?.name || '', '연락처':x.contact?.phone || '', '이메일':x.contact?.email || '', '연도':g.year || '', '사업명':g.biz || '', '단계':CO_STAGE[g.stage] || '', '인턴십 인원':g.interns ?? ''})); }
+      '현재 담당자':x.contact?.name || '', '연락처':x.contact?.phone || '', '이메일':x.contact?.email || '', '연도':g.year || '', '사업명':g.biz || '', '단계':CO_STAGE[g.stage] || '', '인턴십 인원':g.interns ?? '', '미전환':g.not_converted ?? '', '채용 연계(전환)':g.hired || (g.interns ? 0 : ''), '정규직':g.regular ?? '', '계약직':g.contract ?? '', '인턴 연장':g.extended ?? ''})); }
   const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '기업');
   const fn = `커리어링크_기업_${todayISO().replace(/-/g, '')}.xlsx`;
   try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(r.rows.length)}곳(${fmtNum(data.length)}행)을 내려받았습니다. 담당자 연락처가 있으니 사용 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
@@ -2814,6 +2821,7 @@ async function coExport(){
 }
 document.addEventListener('click', async ev => { const t = ev.target; let el;
   if((el = t.closest('tr[data-co]'))) return coOpen(+el.dataset.co, 'info');
+  if((el = t.closest('[data-go-co]'))){ const [y, ...b] = el.dataset.goCo.split('|'); st.co.f = {q:'', year:y, biz:b.join('|'), stage:'', type:''}; st.co.page = 1; return setView('companies'); }
   if((el = t.closest('[data-co-stage]'))){ st.co.f.stage = el.dataset.coStage; st.co.page = 1; return renderMain(); }
   if((el = t.closest('[data-co-page]'))){ st.co.page = +el.dataset.coPage; return renderMain(); }
   if(t.closest('[data-act="co-reset"]')){ st.co.f = {q:'', year:'', biz:'', stage:'', type:''}; st.co.page = 1; return renderMain(); }
@@ -3228,6 +3236,7 @@ async function dashboardView(){
   let rateHtml = '', emMap = null; if(store.rateStats){ try{ const rs = await store.rateStats(st.rateBiz); rateHtml = rateSection(rs);
     const ra = st.rateBiz ? await store.rateStats(null) : rs; emMap = Object.fromEntries((ra.years || []).map(y => [y.year, y])); }catch{ rateHtml = ''; emMap = null; } }
   let svHtml = ''; try{ svHtml = await dashSurveyPanel(); }catch(e){ svHtml = ''; }
+  let coHtml = ''; if(store.coStats){ try{ coHtml = dashCompanies(await store.coStats()); }catch{ coHtml = ''; } }
   let bizGroups = null, bizCfg = null; if(store.rateGroups){ try{
       try{ bizCfg = await store.getBizGroups(); }catch{ bizCfg = null; } st.bizCfg = bizCfg;
       if(bizCfg && bizCfg.mode === 'custom' && (bizCfg.groups || []).length){ const gs = bizCfg.groups; bizGroups = (await store.rateGroups(gs)).map((x, i) => ({...x, kw:gs[i].kw})); }
@@ -3253,6 +3262,7 @@ async function dashboardView(){
       : `<div class="panel"><div class="ph"><h2>프로그램별 참여자 수</h2><small>참여자 순 · 상위 10개 · 누르면 참여자 목록</small></div>${store.rateGroups ? '<div class="warnbox" style="margin-bottom:10px">사업별 참여자 · 취업률을 보려면 Supabase에서 최신 25_employment_rate.sql과 26_biz_groups.sql을 실행해 주세요.</div>' : ''}${progChart(s.progs)}</div>`}
     ${svHtml}
   </section>
+  ${coHtml}
   ${s.biz && s.biz.length ? `<section><div class="panel"><div class="ph"><h2>사업별 사후관리 현황</h2><small>연도 · 사업명 기준 · 줄을 누르면 참여자 목록으로 이동</small></div>
     <div class="tw" style="max-height:420px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th>프로그램·기수</th><th>참여자</th><th>재직·창업</th><th>취업률</th><th>미확인</th><th>확인자 기준</th></tr></thead><tbody>
     ${s.biz.map(b => `<tr data-go-biz="${b.year}|${E(b.biz)}"><td class="num">${b.year}</td><td class="name">${E(b.biz)}</td><td class="num">${fmtNum(b.progs)}개</td><td class="num">${fmtNum(b.n)}</td><td class="num">${fmtNum(b.emp)}</td><td class="num"><b>${pct2(b.emp, b.n)}</b></td><td class="num">${fmtNum(b.unk)}</td><td class="num dim" style="font-size:12px">${pct2(b.emp, b.n - b.unk)}</td></tr>`).join('')}
@@ -3261,6 +3271,30 @@ async function dashboardView(){
     <div class="panel"><div class="ph"><h2>최근 등록·수정</h2><small>최신 8건</small></div>
       <div class="rows">${s.recent.map(r => `<button type="button" class="r" data-open="${r.id}"><span><b>${E(r.name)}</b> <span class="mono dim">${r.code}</span><small>${E(r.latest?.name || '')} · ${fmtDT(r.updated_at)} · ${E(r.updated_by_name)}</small></span>${chip(r.current_status)}</button>`).join('')}</div></div>
   </section>`;
+}
+// 대시보드: 기업 참여 · 채용 연계 (33번 SQL)
+function dashCompanies(s){
+  if(!s || !s.companies) return `<section><div class="panel"><div class="ph"><h2>기업 참여 · 채용 연계</h2></div><div class="empty">아직 등록된 기업이 없어요. <button class="btn ghost sm" type="button" data-view="companies">기업 관리</button>에서 엑셀을 올리면 여기에 나타납니다.</div></div></section>`;
+  const g = s.stages, cum = {contacted:g.contacted + g.joined + g.matched + g.hired, joined:g.joined + g.matched + g.hired, matched:g.matched + g.hired, hired:g.hired}, mx = Math.max(1, cum.contacted);
+  const step = (l, n, sub, st) => `<div style="display:grid;grid-template-columns:110px minmax(0,1fr) 92px;gap:10px;align-items:center"><span style="font-size:13px">${l}</span>
+      <span style="display:block;height:22px;border-radius:7px;width:${Math.max(4, n / mx * 100).toFixed(1)}%;${st}"></span><span class="num" style="font-size:13px"><b>${fmtNum(n)}</b>곳 <span class="dim" style="font-size:11.5px">${sub}</span></span></div>`;
+  const u = s.sums, pill = (a, b) => `<span style="display:inline-block;background:var(--lime);color:var(--lime-ink);border:1px solid var(--lime-line);border-radius:999px;padding:1px 9px;font-weight:800">${pct2(a, b)}</span>`;
+  const left = `<div class="panel"><div class="ph"><h2>기업 참여 · 채용 연계</h2><span class="toolbar"><small class="dim">등록 기업 ${fmtNum(s.companies)}곳 · 기업마다 가장 높은 단계</small><button class="btn ghost sm" type="button" data-view="companies">기업 관리</button></span></div>
+    <div style="display:flex;flex-direction:column;gap:9px;margin-top:6px">
+      ${step('섭외', cum.contacted, '', 'background:var(--surface-2);border:1px solid var(--line)')}
+      ${step('사업 참여', cum.joined, pct2(cum.joined, cum.contacted), 'background:var(--accent-soft);border:1px solid var(--accent)')}
+      ${step('인턴 매칭', cum.matched, pct2(cum.matched, cum.joined), 'background:var(--lime);border:1px solid var(--lime-line)')}
+      ${step('채용 연계', cum.hired, pct2(cum.hired, cum.matched), 'background:var(--lime-ink)')}</div>
+    <div style="margin-top:14px;font-size:13.5px;line-height:1.8">인턴십 <b>${fmtNum(u.interns)}</b>명 → 채용 연계 <b>${fmtNum(u.hired)}</b>명 ${pill(u.hired, u.interns)}<br><span class="dim" style="font-size:12.5px">정규직 ${fmtNum(u.regular)} · 계약직 ${fmtNum(u.contract)} · 인턴 연장 ${fmtNum(u.extended)} · 미전환 ${fmtNum(u.not_converted)}</span></div>
+    ${(s.years || []).length ? `<div class="tw" style="margin-top:10px"><table class="grid"><thead><tr><th>연도</th><th class="num">섭외</th><th class="num">사업 참여</th><th class="num">인턴 매칭</th><th class="num">채용 연계</th><th class="num">인턴 → 채용</th><th class="num">전환율</th></tr></thead><tbody>
+      ${s.years.map(y => `<tr data-go-co="${y.year}|"><td class="num">${y.year}</td><td class="num">${fmtNum(y.contacted)}</td><td class="num">${fmtNum(y.joined)}</td><td class="num">${fmtNum(y.matched)}</td><td class="num"><b>${fmtNum(y.hired)}</b></td><td class="num">${fmtNum(y.interns)} → ${fmtNum(y.hired_n)}명</td><td class="num">${pill(y.hired_n, y.interns)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(s.types || []).length ? `<div style="margin-top:12px;font-size:12.5px"><span class="dim">기업 형태</span> ${s.types.slice(0, 8).map(t => `<span class="tag" style="font-size:11.5px;margin:2px">${E(t.type)} ${fmtNum(t.n)} <span class="dim">· 참여 ${fmtNum(t.joined)} · 채용 ${fmtNum(t.hired)}</span></span>`).join('')}</div>` : ''}</div>`;
+  const right = `<div class="panel"><div class="ph"><h2>사업별 참여 기업 · 채용 연계</h2><small>줄을 누르면 그 사업의 기업 목록</small></div>
+    ${(s.biz || []).length ? `<div class="tw" style="max-height:520px"><table class="grid"><thead><tr><th>연도</th><th>사업명</th><th class="num">참여 · 매칭 기업</th><th class="num">인턴 → 채용 연계</th><th class="num">전환율</th></tr></thead><tbody>
+      ${s.biz.map(b => `<tr data-go-co="${b.year || ''}|${E(b.biz)}"><td class="num">${b.year || '-'}</td><td class="name" style="white-space:normal">${E(b.biz)}</td><td class="num">${fmtNum(b.companies)} · ${fmtNum(b.matched)}곳</td>
+        <td class="num">${fmtNum(b.interns)} → <b>${fmtNum(b.hired_n)}</b>명${b.hired_n ? `<br><span class="dim" style="font-size:11px">정규 ${b.regular} · 계약 ${b.contract} · 연장 ${b.extended}</span>` : ''}</td><td class="num">${b.interns ? pill(b.hired_n, b.interns) : '-'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">사업에 참여한 기업 기록이 아직 없어요.</div>'}
+    <p style="margin:8px 0 0;font-size:12px;color:var(--sub)">전환율 = 채용 연계 인원 ÷ 인턴십 인원. 채용 연계 = 정규직 + 계약직 + 인턴 연장 (엑셀 '전환' 칸과 같은 기준).</p></div>`;
+  return `<section class="grid2">${left}${right}</section>`;
 }
 // 프로그램별 참여자 가로 막대 (취업자는 초록으로 겹쳐 표시)
 // 대시보드에 보여 줄 사업 묶음 (사업명·프로그램명에 키워드가 모두 들어간 프로그램, 공백·하이픈 무시)
