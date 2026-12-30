@@ -867,6 +867,16 @@ function makeSupabaseStore(cfg){
     async setBizGroups(cfg){ return rpc('set_biz_groups', {cfg}); },
     async rateAuto(){ return rpc('employment_rate_auto'); },
     async bizList(){ return rpc('biz_list'); },
+    async coList(f, page, size){ return rpc('company_list', {f, page, size}); },
+    async coBizs(){ return rpc('company_bizs'); },
+    async coGet(cid){ return rpc('company_get', {cid}); },
+    async coSave(c){ return rpc('company_save', {c}); },
+    async coContactSave(c){ return rpc('company_contact_save', {c}); },
+    async coContactCurrent(xid, on){ return rpc('company_contact_set_current', {xid, on_now:on}); },
+    async coEngSave(e){ return rpc('company_engagement_save', {e}); },
+    async coEngDelete(xid){ return rpc('company_engagement_delete', {xid}); },
+    async coDelete(cid, reason){ return rpc('company_delete', {cid, reason}); },
+    async coImport(rows){ return rpc('company_import', {rows}); },
     async bizRename(o, n){ const r = await rpc('biz_rename', {old_name:o, new_name:n}); await refreshCaches(); return r; },
     async bizDelete(b, reason, withEnrolls){ const r = await rpc('biz_delete', {biz:b, reason, with_enrolls:!!withEnrolls}); await refreshCaches(); return r; },
     async list(f, sort, dir, page, size){ return rpc('search_participants', {f, sort, dir, page, size}); },
@@ -1048,7 +1058,7 @@ const EMP_COLS = ['code','name','status','program','emp_start','company','indust
    ===================================================================== */
 const blOf = id => store.bl ? store.bl(id) : null;
 const blBadge = id => { const b = blOf(id); return b ? ` <span class="badge b-bl" title="집중 관리 대상 · ${E(b.reason)}">집중 관리</span>` : ''; };
-const VIEWS = ['dashboard','people','employment','upload','duplicates','blacklist','bizmanage','surveys','aftercare','mail','links','values','backup','logs','accounts'];
+const VIEWS = ['dashboard','people','employment','upload','duplicates','blacklist','bizmanage','companies','surveys','aftercare','mail','links','values','backup','logs','accounts'];
 const st = {
   user:null, view:'dashboard', loginErr:'', busy:false,
   f:{q:'', year:'all', biz:'all', program:'all', status:'all', job:'all', dup:''}, sort:'updated_at', dir:'desc', page:1, size:50,
@@ -1092,6 +1102,7 @@ function loginView(){
 const MENU_DEF = [
   ['g_status','현황',[['dashboard','통합 대시보드']]],
   ['g_people','참여자 관리',[['people','참여자 통합 DB'],['employment','취업 현황 관리'],['upload','엑셀 업로드'],['duplicates','중복 확인'],['blacklist','집중 관리 대상','live'],['bizmanage','사업명 관리','live']]],
+  ['g_corp','기업',[['companies','기업 관리']],'live'],
   ['g_portal','참여자 페이지',[['surveys','설문 관리'],['aftercare','사후관리 참여자'],['mail','메일 보내기'],['links','계정 연결']],'live'],
   ['g_test','재직자 테스트',[['values','직업 가치관 검사']],'live'],
   ['g_ops','운영',[['backup','전체 백업','owner'],['logs','작업 기록','owner'],['accounts','관리자 계정','owner']]],
@@ -1131,6 +1142,7 @@ function sidebar(){
       ${nb('upload','엑셀 업로드')}
       ${nb('duplicates','중복 확인', st.dupCount ? `<span class="cnt">${st.dupCount}</span>` : '')}
       ${store.live ? nb('blacklist','집중 관리 대상') + nb('bizmanage','사업명 관리') : ''}
+      ${store.live ? `<div class="grp">${E(ML('g_corp'))}</div>${nb('companies','기업 관리')}` : ''}
       ${store.live ? `<div class="grp">${E(ML('g_portal'))}</div>
       ${nb('surveys','설문 관리')}
       ${nb('aftercare','사후관리 참여자')}
@@ -1171,6 +1183,7 @@ async function renderMain(){
   else if(v === 'values') m.innerHTML = await vtView();
   else if(v === 'blacklist') m.innerHTML = await blView();
   else if(v === 'bizmanage') m.innerHTML = await bmView();
+  else if(v === 'companies') m.innerHTML = await coView();
   const h1 = m.querySelector('.head h1'); if(h1 && MENU_DEFAULT[v] && h1.textContent.trim() === MENU_DEFAULT[v] && ML(v) !== MENU_DEFAULT[v]) h1.textContent = ML(v);
   }catch(e){ console.error(e); m.innerHTML = `<div class="head"><div><h1>화면을 불러오지 못했습니다</h1><p>${E(e.message || String(e))}</p></div></div><div class="panel"><p style="margin:0 0 12px;font-size:13px;color:var(--sub)">잠시 뒤 다시 시도해 주세요. 같은 문제가 계속되면 이 메시지를 캡처해 공유해 주세요.</p><button class="btn" type="button" data-act="retry">다시 시도</button></div>`; }
   let dc = st.dupCount; try{ dc = await store.dupCount(); }catch{}
@@ -2064,7 +2077,7 @@ function svEditor(d, c){
         <span style="flex:1"></span>${moves}${canEdit && !(q.map === 'consent' || locked) ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
       <div class="f"><label>문항</label>${svRtField(q.title, `data-q="${i}" data-k="title"`, 'one', 300, !!dis)}</div>
       <div class="f"><label>${q.type === 'consent' ? '동의 안내 문구' : '설명 (선택)'}</label>${svRtField(q.help || '', `data-q="${i}" data-k="help"`, 'multi', 3000, !!dis, q.type === 'consent' ? 'min-height:120px' : '')}</div>
-      ${optBox}${['short','long'].includes(q.type) ? `<div class="svrow"><label class="mchk">최소 <input class="input" style="width:72px;min-height:30px;padding:2px 6px" type="number" min="0" max="${q.type === 'short' ? 200 : 2000}" data-q="${i}" data-k="minlen" value="${q.minlen || ''}" ${dis}>자 이상 <small class="dim">(공백 제외 · 비우면 제한 없음)</small></label></div>` : ''}${brBox}${scaleBox}${condBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
+      ${optBox}${['short','long'].includes(q.type) ? `<div class="svrow"><label class="mchk">최소 <input class="input" style="width:72px;min-height:30px;padding:2px 6px" type="number" min="0" max="${q.type === 'short' ? 200 : 2000}" data-q="${i}" data-k="minlen" value="${q.minlen || ''}" ${dis}>자 이상 <small class="dim">(띄어쓰기 포함 · 비우면 제한 없음)</small></label></div>` : ''}${brBox}${scaleBox}${condBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
       <div class="svrow">${q.type !== 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="required" ${q.required ? 'checked' : ''} ${dis}><span>필수</span></label>` : ''}
         ${['single','multi','short','long'].includes(q.type) ? `<label class="mchk" title="참여자에게 등록된 휴대전화·이메일을 일부 가려서(010-****-5678) 이 문항 안에 보여 줍니다"><input type="checkbox" data-q="${i}" data-k="show_me" ${q.show_me === true || (q.show_me !== false && !d.questions.some(x => x.show_me === true) && d.questions.some(c => c.type === 'contact' && c.show_if && c.show_if.q === q.id)) ? 'checked' : ''} ${dis}><span>등록된 연락처 함께 보여 주기</span></label>` : ''}
         ${q.type === 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="marketing" ${q.marketing ? 'checked' : ''} ${dis}><span>[선택] 마케팅 정보 수신 동의도 함께 묻기</span></label>` : ''}</div>
@@ -2598,7 +2611,7 @@ function vtBar(n, max, color){ return `<span style="display:inline-block;vertica
 // 긴 글 최소 글자 수 일괄 (31번 SQL)
 document.addEventListener('click', ev => { if(!ev.target.closest('[data-act="sq-minlen-all"]')) return;
   const d = st.sv.draft; if(!d) return; const longs = d.questions.filter(q => q.type === 'long'); if(!longs.length) return toast('긴 글 문항이 없습니다.');
-  const v = prompt(`긴 글 문항 ${longs.length}개에 똑같이 적용할 최소 글자 수 (공백 제외, 0이면 제한 없음)`, String(longs[0].minlen || 30)); if(v == null) return;
+  const v = prompt(`긴 글 문항 ${longs.length}개에 똑같이 적용할 최소 글자 수 (띄어쓰기 포함, 0이면 제한 없음)`, String(longs[0].minlen || 30)); if(v == null) return;
   const n = Math.max(0, Math.min(2000, parseInt(v, 10) || 0)); longs.forEach(q => { q.minlen = n || ''; });
   renderMain(); toast(n ? `긴 글 문항 ${longs.length}개에 최소 ${n}자를 적용했어요. [저장]을 눌러야 반영됩니다.` : '긴 글 최소 글자 수를 없앴어요. [저장]을 눌러 주세요.'); });
 
@@ -2629,6 +2642,214 @@ document.addEventListener('click', ev => { const el = ev.target.closest('[data-s
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-bnot-del]'); if(!el) return; const f = el.closest('form');
   const t = f?.id === 'svtarget' ? st.sv.target : f?.id === 'mailtarget' ? st.md.target : null; if(!t) return;
   t.biz_not = (t.biz_not || []).filter((_, i) => i !== +el.dataset.bnotDel); renderMain(); });
+
+// ===== 기업 관리 (32번 SQL) =====
+const CO_STAGE = {contacted:'섭외만', joined:'사업 참여', matched:'인턴 매칭'};
+const CO_STAGE_CLS = {contacted:'background:var(--surface-2);color:var(--sub)', joined:'background:var(--accent-soft);color:var(--accent-deep)', matched:'background:var(--lime);color:var(--lime-ink)'};
+const coChip = s => s ? `<span class="tag" style="font-size:11.5px;${CO_STAGE_CLS[s]}">${CO_STAGE[s]}</span>` : '<span class="dim" style="font-size:12px">-</span>';
+const CO_TYPES = ['대기업','1000대기업','중견기업','중소기업','스타트업','외국계 기업','공공기관','비영리'];
+st.co = {f:{q:'', year:'', biz:'', stage:'', type:''}, page:1};
+async function coView(){
+  if(!store.live) return notLive('기업 관리');
+  let r, meta;
+  try{ [r, meta] = await Promise.all([store.coList(st.co.f, st.co.page, 50), store.coBizs()]); }
+  catch(e){ return `<div class="head"><div><h1>${E(ML('companies'))}</h1><p>Supabase에 32_companies.sql을 먼저 실행해 주세요.</p></div></div>`; }
+  st.co.meta = meta; st.co.rows = r.rows;
+  const f = st.co.f, k = r.counts, canEdit = st.user.role !== 'viewer';
+  const bizs = [...new Set([...(meta.eng || [])])].sort((a, b) => a.localeCompare(b, 'ko'));
+  const types = [...new Set([...CO_TYPES, ...(meta.types || [])])];
+  const opt = (v, l, cur) => `<option value="${E(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${E(l)}</option>`;
+  const tile = (key, l, n, style) => `<button type="button" class="kpi" data-co-stage="${key}" style="${f.stage === key ? 'outline:2px solid var(--accent);' : ''}${style || ''}"><span class="lbl">${l}</span><strong>${fmtNum(n)}곳</strong></button>`;
+  return `<div class="head"><div><h1>${E(ML('companies'))}</h1><p>섭외·사업 참여·인턴 매칭 기업을 사업별로 관리합니다. 한 기업이 여러 해·여러 사업에 참여할 수 있고, 담당자가 바뀌면 이전 담당자는 이력으로 남습니다.</p></div>
+    <span class="toolbar">${canEdit ? '<button class="btn ghost" type="button" data-act="co-upload">엑셀 업로드</button>' : ''}<button class="btn ghost" type="button" data-act="co-xlsx" ${r.total ? '' : 'disabled'}>엑셀 다운로드</button>${canEdit ? '<button class="btn" type="button" data-act="co-new">+ 기업 등록</button>' : ''}</span></div>
+  <section class="kpis">${tile('', f.year || f.biz ? '조건에 맞는 기업' : '전체 기업', k.all)}${tile('contacted', '섭외만 (사업 미참여)', k.contacted)}${tile('joined', '사업 참여 · 인턴 미매칭', k.joined)}${tile('matched', '사업 참여 · 인턴 매칭', k.matched, f.stage === 'matched' ? '' : 'background:linear-gradient(160deg,var(--surface),#f8ffd6)')}</section>
+  <div class="panel"><form class="toolbar" id="cof" role="search">
+      <input class="input search" name="q" value="${E(f.q)}" placeholder="기업명 · 업종 · 소재지 · 담당자">
+      <select class="select" name="year" aria-label="연도">${opt('', '전체 연도', f.year)}${(meta.years || []).map(y => opt(y, y + '년', f.year)).join('')}</select>
+      <select class="select" name="biz" aria-label="사업">${opt('', '전체 사업', f.biz)}${opt('__none', '사업 미참여(섭외만)', f.biz)}${bizs.map(b => opt(b, b, f.biz)).join('')}</select>
+      <select class="select" name="stage" aria-label="단계">${opt('', '전체 단계', f.stage)}${Object.entries(CO_STAGE).map(([v, l]) => opt(v, l, f.stage)).join('')}</select>
+      <select class="select" name="type" aria-label="기업 형태">${opt('', '전체 기업 형태', f.type)}${types.map(t => opt(t, t, f.type)).join('')}</select>
+      <button class="btn" type="submit">검색</button><button class="btn ghost" type="button" data-act="co-reset">초기화</button></form>
+    <div class="tablebar"><span class="count"><b>${fmtNum(r.total)}</b>곳${f.year || f.biz ? ` <span class="dim">· 단계는 고른 연도·사업 기준</span>` : ''}</span></div>
+    ${r.rows.length ? `<div class="tw"><table class="grid"><thead><tr><th>기업명</th><th>기업 형태</th><th>업종</th><th>소재지</th><th>사업 참여</th><th>현재 담당자</th><th>단계</th></tr></thead><tbody>
+      ${r.rows.map(x => `<tr data-co="${x.id}"><td class="name">${E(x.name)}</td><td>${(x.types || []).map(t => `<span class="tag" style="font-size:11px;margin:1px">${E(t)}</span>`).join('') || '<span class="dim">-</span>'}</td>
+        <td style="max-width:180px;white-space:normal;font-size:12.5px">${E(x.industry || '')}</td><td style="font-size:12.5px">${E(x.region || '')}</td>
+        <td style="white-space:normal;max-width:300px">${(x.engs || []).map(g => `<span class="tag" style="font-size:11px;margin:1px;${CO_STAGE_CLS[g.stage]}">${g.year || ''} ${E(g.biz || '섭외')}${g.interns ? ` · ${g.interns}명` : ''}</span>`).join('') || '<span class="dim">-</span>'}</td>
+        <td style="font-size:12.5px">${x.contact ? `${E(x.contact.name || '')}<br><span class="dim">${E((x.contact.phone || x.contact.email || '').split('/')[0])}</span>` : '<span class="dim">-</span>'}</td><td>${coChip(x.stage)}</td></tr>`).join('')}
+    </tbody></table></div>${pager(r.total, st.co.page, 50, 'data-co-page', '곳')}` : '<div class="empty">조건에 맞는 기업이 없습니다. 위에서 [엑셀 업로드]나 [+ 기업 등록]으로 시작하세요.</div>'}</div>`;
+}
+// 상세 창
+async function coOpen(id, tab){
+  const c = id ? await store.coGet(id) : {id:null, name:'', types:[], contacts:[], engs:[]};
+  st.co.cur = c; st.co.tab = tab || st.co.tab || 'info'; coModal();
+}
+function coModal(){
+  const c = st.co.cur, canEdit = st.user.role !== 'viewer', owner = st.user.role === 'owner', t = c.id ? st.co.tab : 'info';
+  const dis = canEdit ? '' : 'disabled';
+  const types = [...new Set([...CO_TYPES, ...(c.types || []), ...((st.co.meta || {}).types || [])])];
+  const tabs = c.id ? `<div class="segs" role="tablist" style="margin-bottom:12px">${[['info','기본 정보'],['contacts',`담당자 ${(c.contacts || []).length}`],['engs',`사업별 참여 ${(c.engs || []).length}`]].map(([v, l]) => `<button type="button" class="seg ${t === v ? 'on' : ''}" data-co-tab="${v}">${l}</button>`).join('')}</div>` : '';
+  let body = '';
+  if(t === 'info') body = `<form id="coInfoForm" novalidate><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="f"><label for="co-name">기업명 *</label><input class="input" id="co-name" name="name" value="${E(c.name || '')}" maxlength="100" ${dis}></div>
+      <div class="f"><label for="co-ind">업종</label><input class="input" id="co-ind" name="industry" value="${E(c.industry || '')}" maxlength="100" ${dis}></div>
+      <div class="f"><label for="co-reg">소재지</label><input class="input" id="co-reg" name="region" value="${E(c.region || '')}" maxlength="60" placeholder="예: 서울시 강남구" ${dis}></div>
+      <div class="f"><label for="co-hp">홈페이지</label><input class="input" id="co-hp" name="homepage" value="${E(c.homepage || '')}" maxlength="300" ${dis}></div>
+      <div class="f wide" style="grid-column:1/-1"><label>기업 형태 <small class="dim">(여러 개 고를 수 있어요)</small></label><div style="display:flex;gap:6px;flex-wrap:wrap">${types.map(x => `<label class="mchk" style="border:1px solid var(--line);border-radius:8px;padding:3px 8px"><input type="checkbox" name="types" value="${E(x)}" ${(c.types || []).includes(x) ? 'checked' : ''} ${dis}><span>${E(x)}</span></label>`).join('')}
+        ${canEdit ? '<input class="input" name="type_new" placeholder="다른 형태 직접 입력" style="width:160px;min-height:32px">' : ''}</div></div>
+      <div class="f wide" style="grid-column:1/-1"><label for="co-memo">메모</label><textarea class="textarea" id="co-memo" name="memo" rows="2" maxlength="1000" ${dis}>${E(c.memo || '')}</textarea></div></div>
+    ${c.id ? `<p class="dim" style="font-size:12px;margin:6px 0 0">최근 수정 ${fmtDT(c.updated_at)}${c.by ? ` · ${E(c.by)}` : ''}</p>` : '<p class="dim" style="font-size:12px;margin:6px 0 0">저장한 뒤 담당자와 사업별 참여를 넣을 수 있어요.</p>'}
+    <div id="co-err"></div><div class="acts" style="margin-top:12px">${c.id && owner ? '<button class="btn ghost" type="button" data-act="co-del" style="color:var(--bad)">기업 삭제</button><span style="flex:1"></span>' : ''}<button class="btn ghost" type="button" data-act="modal-close">닫기</button>${canEdit ? '<button class="btn" type="submit">저장</button>' : ''}</div></form>`;
+  else if(t === 'contacts'){
+    const ed = st.co.cedit;   // 고치는 중인 담당자 (null = 새 담당자)
+    const cs = c.contacts || [];
+    body = `${cs.length ? cs.map(x => `<div class="card ${x.is_current ? 'cur' : ''}" style="margin-bottom:8px"><div class="ct" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span><b>${E(x.name || '(이름 없음)')}</b> ${x.is_current ? '<span class="tag" style="background:var(--lime);color:var(--lime-ink)">현재 담당자</span>' : `<span class="tag">이전 담당자${x.ended_at ? ` · ${fmtD(x.ended_at)}까지` : ''}</span>`}</span>
+        ${canEdit ? `<span class="toolbar"><button class="btn ghost sm" type="button" data-co-cedit="${x.id}">고치기</button>${x.is_current ? `<button class="btn ghost sm" type="button" data-co-ccur="${x.id}:0">이전 담당자로</button>` : `<button class="btn ghost sm" type="button" data-co-ccur="${x.id}:1">현재 담당자로</button>`}</span>` : ''}</div>
+        <dl><dt>연락처</dt><dd style="white-space:pre-line">${E(x.phone || '-')}</dd><dt>이메일</dt><dd>${E(x.email || '-')}</dd>${x.note ? `<dt>메모</dt><dd>${E(x.note)}</dd>` : ''}<dt>등록</dt><dd>${fmtDT(x.created_at)}${x.by ? ` · ${E(x.by)}` : ''}</dd></dl></div>`).join('') : '<div class="empty">아직 담당자가 없어요.</div>'}
+      ${canEdit ? `<form id="coContactForm" novalidate style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px"><b style="font-size:13.5px">${ed ? '담당자 정보 고치기 (오타·번호 수정)' : '담당자 바뀜 · 추가'}</b>
+        <div style="display:grid;grid-template-columns:1fr 1.2fr 1.2fr;gap:8px;margin-top:8px">
+          <input class="input" name="name" placeholder="이름 · 직함" value="${E(ed?.name || '')}" maxlength="60"><input class="input" name="phone" placeholder="연락처 (여러 개면 / 로)" value="${E(ed?.phone || '')}" maxlength="100"><input class="input" name="email" placeholder="이메일" value="${E(ed?.email || '')}" maxlength="120"></div>
+        <input class="input" name="note" placeholder="메모 (선택)" value="${E(ed?.note || '')}" maxlength="300" style="margin-top:8px">
+        ${ed ? '' : '<label class="mchk" style="margin-top:8px"><input type="checkbox" name="make_current" checked><span>현재 담당자로 두기 (지금 담당자는 이전 담당자로 남아요)</span></label>'}
+        <div id="co-err"></div><div class="acts" style="margin-top:8px">${ed ? '<button class="btn ghost" type="button" data-act="co-cedit-cancel">취소</button>' : ''}<button class="btn" type="submit">${ed ? '고친 내용 저장' : '담당자 저장'}</button></div></form>` : ''}`;
+  } else {
+    const ge = st.co.gedit;   // 고치는 중인 참여 기록 (undefined = 없음, {} = 새로)
+    const years = [...new Set([new Date().getFullYear() + 1, new Date().getFullYear(), ...((st.co.meta || {}).years || [])])].sort((a, b) => b - a);
+    const bz = [...new Set([...((st.co.meta || {}).eng || []), ...((st.co.meta || {}).programs || [])])].sort((a, b) => a.localeCompare(b, 'ko'));
+    const num = (k, l) => `<div class="f"><label>${l}</label><input class="input" name="${k}" type="number" min="0" max="9999" value="${ge?.[k] ?? ''}"></div>`;
+    body = `${(c.engs || []).length ? `<div class="tw"><table class="grid"><thead><tr><th>연도</th><th>사업</th><th>단계</th><th>섭외일</th><th>참여기간</th><th class="num">인턴</th><th class="num">전환</th><th></th></tr></thead><tbody>
+        ${c.engs.map(g => `<tr><td class="num">${g.year || '-'}</td><td class="name">${E(g.biz || '(사업 미참여)')}</td><td>${coChip(g.stage)}${g.stage_manual ? ' <span class="dim" style="font-size:11px">직접</span>' : ''}</td><td class="num">${g.outreach_date ? fmtD(g.outreach_date) : E(g.outreach_raw || '')}</td><td style="font-size:12.5px">${E(g.period || '')}</td>
+          <td class="num">${g.interns ?? ''}</td><td class="num">${g.converted ?? ''}</td><td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-co-gedit="${g.id}">고치기</button><button class="btn ghost sm" type="button" data-co-gdel="${g.id}" style="color:var(--bad)">삭제</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">아직 사업 참여 기록이 없어요.</div>'}
+      ${canEdit ? (ge ? `<form id="coEngForm" novalidate style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px"><b style="font-size:13.5px">${ge.id ? '참여 기록 고치기' : '사업별 참여 추가'}</b>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px">
+          <div class="f"><label>연도</label><select class="select" name="year">${years.map(y => `<option value="${y}" ${+ge.year === y ? 'selected' : ''}>${y}년</option>`).join('')}</select></div>
+          <div class="f" style="grid-column:span 2"><label>사업명 <small class="dim">(비우면 섭외만)</small></label><input class="input" name="biz" list="co-bz" value="${E(ge.biz || '')}" maxlength="100"><datalist id="co-bz">${bz.map(b => `<option value="${E(b)}">`).join('')}</datalist></div>
+          <div class="f"><label>단계</label><select class="select" name="stage"><option value="auto" ${!ge.stage_manual ? 'selected' : ''}>자동</option>${Object.entries(CO_STAGE).map(([v, l]) => `<option value="${v}" ${ge.stage_manual && ge.stage === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div class="f"><label>섭외일</label><input class="input" name="outreach_date" type="date" value="${E(ge.outreach_date || '')}"></div>
+          <div class="f" style="grid-column:span 2"><label>참여기간</label><input class="input" name="period" value="${E(ge.period || '')}" maxlength="100" placeholder="예: 2026-04-24 ~ 2026-05-31"></div>
+          <div class="f"><label>모집직무</label><input class="input" name="jobs" value="${E(ge.jobs || '')}" maxlength="300"></div>
+          ${num('interns', '인턴십 인원')}${num('not_converted', '미전환')}${num('converted', '전환')}${num('regular', '정규직')}${num('contract', '계약직')}${num('extended', '인턴 연장')}
+          <div class="f" style="grid-column:span 2"><label>기타</label><input class="input" name="etc" value="${E(ge.etc || '')}" maxlength="300"></div>
+          <div class="f" style="grid-column:1/-1"><label>메모</label><input class="input" name="note" value="${E(ge.note || '')}" maxlength="500"></div></div>
+        <p class="dim" style="font-size:12px;margin:6px 0 0">단계 '자동': 사업명이 없으면 섭외만, 있으면 사업 참여, 인턴십 인원이 1명 이상이면 인턴 매칭.</p>
+        <div id="co-err"></div><div class="acts" style="margin-top:8px"><button class="btn ghost" type="button" data-act="co-gedit-cancel">취소</button><button class="btn" type="submit">저장</button></div></form>`
+        : '<div style="margin-top:10px"><button class="btn ghost" type="button" data-act="co-gnew">+ 사업별 참여 추가</button></div>') : ''}`;
+  }
+  modal(`<h3>${c.id ? E(c.name) : '기업 등록'}</h3>${tabs}${body}`);
+  const mb = $('#modal .mbox'); if(mb) mb.style.width = 'min(860px,100%)';
+}
+// 엑셀 (이 양식: 연번·사업년도·섭외기간·사업명·참여기간·기업명·업종·소재지·홈페이지·기업 형태·담당자·연락처·이메일·모집직무·인턴십 인원·미전환·전환·정규직·계약직·인턴 연장·기타)
+const CO_COLS = {'사업년도':'year','섭외기간':'outreach','사업명':'biz','참여기간':'period','기업명':'name','업종':'industry','소재지':'region','홈페이지':'homepage','기업형태':'types','담당자':'cname','연락처':'phone','이메일':'email','모집직무':'jobs','인턴십인원':'interns','미전환':'not_converted','전환':'converted','정규직':'regular','계약직':'contract','인턴연장':'extended','기타':'etc'};
+const coNorm = s => String(s || '').replace(/\(.*?\)|\s/g, '');
+const coLines = v => v instanceof Date ? [v] : String(v ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+const coISO = v => { if(v instanceof Date && !isNaN(v)) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`; const m = String(v || '').match(/(\d{4})[.\-/년\s]*(\d{1,2})[.\-/월\s]*(\d{1,2})?/); return m ? `${m[1]}-${m[2].padStart(2, '0')}-${(m[3] || '1').padStart(2, '0')}` : ''; };
+const coNum = v => { const s = String(v ?? '').replace(/[^\d]/g, ''); return s === '' ? '' : String(+s); };
+function coParse(wb){
+  let ws = null, hdr = -1, map = null;
+  for(const n of wb.SheetNames){ const a = XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:''}); for(let i = 0; i < Math.min(a.length, 15); i++){ if(a[i].some(c => coNorm(c) === '기업명')){ ws = a; hdr = i; break; } } if(ws) break; }
+  if(!ws) throw Error("'기업명' 열이 있는 시트를 찾지 못했어요. 기업 관리 엑셀 양식인지 확인해 주세요.");
+  map = {}; ws[hdr].forEach((h, i) => { const k = CO_COLS[coNorm(h)]; if(k && !(k in map)) map[k] = i; });
+  const out = [], skipped = [];
+  for(let r = hdr + 1; r < ws.length; r++){
+    const row = ws[r], g = k => map[k] == null ? '' : row[map[k]];
+    const name = String(g('name') || '').trim(); if(!name){ if(row.some(c => String(c).trim())) skipped.push(r + 1); continue; }
+    const years = (String(g('year') || '').match(/\d{4}/g) || []).map(Number);
+    const bizL = coLines(g('biz')), perL = coLines(g('period')), jobL = coLines(g('jobs')), odL = coLines(g('outreach'));
+    const nl = k => { const v = g(k); return typeof v === 'number' ? [String(v)] : coLines(v).map(coNum); };
+    const N = Object.fromEntries(['interns','not_converted','converted','regular','contract','extended'].map(k => [k, nl(k)]));
+    const etcL = coLines(g('etc'));
+    const engs = []; const seen = new Set();
+    const add = e => { const key = `${e.year || ''}|${e.biz || ''}`; if(seen.has(key)) return; seen.add(key); engs.push(e); };
+    const od = i => { const v = odL[i] ?? odL[0]; return v == null ? {} : {outreach_date:coISO(v), outreach_raw:v instanceof Date ? '' : String(v)}; };
+    if(!bizL.length){ (years.length ? years : [null]).forEach((y, i) => add({year:y, biz:null, ...od(i)})); }
+    else {
+      bizL.forEach((b, i) => add({year:years[i] ?? years[0] ?? null, biz:b, period:perL[i] ?? (bizL.length === 1 ? perL.join(' / ') : ''), jobs:jobL.length === bizL.length ? jobL[i] : (i === 0 ? jobL.join(', ') : ''),
+        ...Object.fromEntries(Object.entries(N).map(([k, a]) => [k, a[i] ?? (bizL.length === 1 ? a[0] ?? '' : '')])), etc:etcL[i] || '', ...od(i)}));
+      years.slice(bizL.length).forEach((y, j) => add({year:y, biz:null, ...od(bizL.length + j)}));
+    }
+    out.push({name, industry:String(g('industry') || '').trim(), region:String(g('region') || '').trim(), homepage:String(g('homepage') || '').trim(),
+      types:String(g('types') || '').split(/[,，\n]/).map(x => x.trim()).filter(Boolean),
+      contact:{name:coLines(g('cname')).join(' / '), phone:coLines(g('phone')).join(' / '), email:coLines(g('email'))[0] || ''}, engs, rowNo:r + 1});
+  }
+  return {rows:out, skipped, cols:Object.keys(map)};
+}
+function coUploadModal(){
+  modal(`<h3>기업 엑셀 업로드</h3><p>지금 쓰시는 기업 관리 엑셀 양식(통합 시트)을 그대로 올리면 됩니다. 미리보기로 확인한 뒤 등록해요.</p>
+    <ul class="dim" style="font-size:12.5px;line-height:1.7;margin:0 0 8px;padding-left:18px"><li>같은 기업명(띄어쓰기·(주) 무시)은 한 기업으로 합쳐요. 이미 있는 기업은 파일에 값이 있는 칸만 고쳐요.</li>
+      <li>'2026년, 2025년'처럼 여러 해이거나 사업명이 줄바꿈으로 여러 개면 사업별 참여 기록으로 나눠 넣어요.</li>
+      <li>담당자가 등록된 담당자(지금·이전) 누구와도 다르면 새 담당자로 넣고, 지금 담당자는 이력으로 남겨요. 예전 파일을 다시 올려도 바꾼 담당자가 되돌아가지 않아요.</li></ul>
+    <input type="file" id="co-file" accept=".xlsx,.xls"><div id="co-prev" style="margin-top:12px"></div>
+    <div id="co-err"></div><div class="acts" style="margin-top:12px"><button class="btn ghost" type="button" data-act="modal-close">닫기</button><button class="btn" type="button" data-act="co-import" disabled>등록하기</button></div>`);
+  const mb = $('#modal .mbox'); if(mb) mb.style.width = 'min(820px,100%)';
+}
+async function coFile(file){
+  const err = m => { $('#co-err').innerHTML = `<div class="issues">${E(m)}</div>`; };
+  try{
+    const wb = XLSX.read(await file.arrayBuffer(), {type:'array', cellDates:true}); const p = coParse(wb); st.co.imp = p;
+    const keys = new Set(p.rows.map(x => x.name.replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase()));
+    const ec = p.rows.reduce((s, x) => s + x.engs.length, 0), byS = {contacted:0, joined:0, matched:0};
+    p.rows.forEach(x => x.engs.forEach(e => { byS[+e.interns > 0 ? 'matched' : e.biz ? 'joined' : 'contacted']++; }));
+    $('#co-prev').innerHTML = `<div class="okbox" style="font-size:13px;line-height:1.8;padding:10px 12px;border-radius:10px">행 <b>${fmtNum(p.rows.length)}</b>개 · 기업 <b>${fmtNum(keys.size)}</b>곳 · 사업별 참여 기록 <b>${fmtNum(ec)}</b>건
+        (섭외만 ${fmtNum(byS.contacted)} · 사업 참여 ${fmtNum(byS.joined)} · 인턴 매칭 ${fmtNum(byS.matched)})${p.skipped.length ? `<br><span style="color:var(--warn)">기업명이 없어 건너뛰는 행 ${p.skipped.length}개 (${p.skipped.slice(0, 8).join(', ')}${p.skipped.length > 8 ? ' …' : ''}행)</span>` : ''}</div>
+      <div class="tw" style="max-height:300px;margin-top:8px"><table class="grid"><thead><tr><th>행</th><th>기업명</th><th>기업 형태</th><th>사업별 참여</th></tr></thead><tbody>
+      ${p.rows.slice(0, 30).map(x => `<tr><td class="num">${x.rowNo}</td><td class="name">${E(x.name)}</td><td style="font-size:12px">${E(x.types.join(', '))}</td><td style="font-size:12px;white-space:normal">${x.engs.map(e => `${e.year || '?'} ${E(e.biz || '섭외만')}${+e.interns > 0 ? ` · 인턴 ${e.interns}명` : ''}`).join('<br>')}</td></tr>`).join('')}
+      </tbody></table></div>${p.rows.length > 30 ? `<p class="dim" style="font-size:12px;margin:4px 0 0">처음 30행만 보여요.</p>` : ''}`;
+    document.querySelector('[data-act="co-import"]').disabled = !p.rows.length;
+  }catch(e){ err(e.message); }
+}
+async function coImport(btn){
+  const rows = (st.co.imp || {}).rows || []; if(!rows.length) return; btn.disabled = true; const sum = {new:0, updated:0, eng_new:0, eng_updated:0, contact_changed:0};
+  try{ for(let i = 0; i < rows.length; i += 100){ const r = await store.coImport(rows.slice(i, i + 100).map(({rowNo, ...x}) => x)); Object.keys(sum).forEach(k => sum[k] += r[k] || 0); btn.textContent = `등록 중… ${fmtNum(Math.min(i + 100, rows.length))} / ${fmtNum(rows.length)}`; }
+    closeModal(); toast(`새 기업 ${fmtNum(sum.new)}곳 · 기존 기업 ${fmtNum(sum.updated)}건 갱신 · 참여 기록 추가 ${fmtNum(sum.eng_new)} · 고침 ${fmtNum(sum.eng_updated)} · 담당자 변경 ${fmtNum(sum.contact_changed)}`); st.co.imp = null; renderMain(); }
+  catch(e){ $('#co-err').innerHTML = `<div class="issues">${E(e.message)}</div>`; btn.disabled = false; btn.textContent = '등록하기'; }
+}
+async function coExport(){
+  const r = await store.coList(st.co.f, 1, 2000), data = [];
+  for(const x of r.rows){ const engs = x.engs.length ? x.engs : [{}];
+    engs.forEach(g => data.push({'기업명':x.name, '기업 형태':(x.types || []).join(', '), '업종':x.industry || '', '소재지':x.region || '', '홈페이지':x.homepage || '',
+      '현재 담당자':x.contact?.name || '', '연락처':x.contact?.phone || '', '이메일':x.contact?.email || '', '연도':g.year || '', '사업명':g.biz || '', '단계':CO_STAGE[g.stage] || '', '인턴십 인원':g.interns ?? ''})); }
+  const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '기업');
+  const fn = `커리어링크_기업_${todayISO().replace(/-/g, '')}.xlsx`;
+  try{ XLSX.writeFile(wb, fn); toast(`${fmtNum(r.rows.length)}곳(${fmtNum(data.length)}행)을 내려받았습니다. 담당자 연락처가 있으니 사용 후 지워 주세요.`); }catch{ toast('이 화면에서는 파일 저장이 막혀 있습니다.'); }
+  try{ await store.logExport?.('companies', data.length); }catch{}
+}
+document.addEventListener('click', async ev => { const t = ev.target; let el;
+  if((el = t.closest('tr[data-co]'))) return coOpen(+el.dataset.co, 'info');
+  if((el = t.closest('[data-co-stage]'))){ st.co.f.stage = el.dataset.coStage; st.co.page = 1; return renderMain(); }
+  if((el = t.closest('[data-co-page]'))){ st.co.page = +el.dataset.coPage; return renderMain(); }
+  if(t.closest('[data-act="co-reset"]')){ st.co.f = {q:'', year:'', biz:'', stage:'', type:''}; st.co.page = 1; return renderMain(); }
+  if(t.closest('[data-act="co-new"]')){ st.co.cedit = null; st.co.gedit = null; return coOpen(null); }
+  if(t.closest('[data-act="co-upload"]')) return coUploadModal();
+  if((el = t.closest('[data-act="co-import"]'))) return coImport(el);
+  if(t.closest('[data-act="co-xlsx"]')) return coExport();
+  if((el = t.closest('[data-co-tab]'))){ st.co.tab = el.dataset.coTab; st.co.cedit = null; st.co.gedit = null; return coModal(); }
+  if((el = t.closest('[data-co-cedit]'))){ st.co.cedit = st.co.cur.contacts.find(x => x.id === +el.dataset.coCedit); return coModal(); }
+  if(t.closest('[data-act="co-cedit-cancel"]')){ st.co.cedit = null; return coModal(); }
+  if((el = t.closest('[data-co-ccur]'))){ const [id, on] = el.dataset.coCcur.split(':'); try{ await store.coContactCurrent(+id, on === '1'); await coOpen(st.co.cur.id, 'contacts'); renderMain(); }catch(e){ toast(e.message); } return; }
+  if(t.closest('[data-act="co-gnew"]')){ st.co.gedit = {year:new Date().getFullYear()}; return coModal(); }
+  if((el = t.closest('[data-co-gedit]'))){ st.co.gedit = {...st.co.cur.engs.find(x => x.id === +el.dataset.coGedit)}; return coModal(); }
+  if(t.closest('[data-act="co-gedit-cancel"]')){ st.co.gedit = null; return coModal(); }
+  if((el = t.closest('[data-co-gdel]'))){ if(!confirm('이 사업 참여 기록을 삭제할까요? (작업 기록에 남아요)')) return; try{ await store.coEngDelete(+el.dataset.coGdel); await coOpen(st.co.cur.id, 'engs'); renderMain(); }catch(e){ toast(e.message); } return; }
+  if(t.closest('[data-act="co-del"]')){ const reason = prompt(`'${st.co.cur.name}'을(를) 삭제할까요? 삭제 사유를 적어 주세요.`); if(!reason) return; try{ await store.coDelete(st.co.cur.id, reason); closeModal(); toast('기업을 삭제했습니다.'); renderMain(); }catch(e){ toast(e.message); } return; }
+});
+document.addEventListener('change', ev => { const t = ev.target;
+  if(t.matches('#co-file') && t.files[0]) return coFile(t.files[0]);
+  if(t.closest('#cof') && t.tagName === 'SELECT'){ st.co.f[t.name] = t.value; st.co.page = 1; renderMain(); }
+});
+async function handleCoForm(f, fd){
+  if(f.id === 'cof'){ st.co.f.q = String(fd.get('q') || '').trim(); st.co.page = 1; renderMain(); return true; }
+  const err = m => { const e = $('#co-err'); if(e) e.innerHTML = `<div class="issues">${E(m)}</div>`; };
+  if(f.id === 'coInfoForm'){
+    const types = fd.getAll('types').map(String); const nt = String(fd.get('type_new') || '').trim(); if(nt) types.push(...nt.split(',').map(x => x.trim()).filter(Boolean));
+    try{ const r = await store.coSave({id:st.co.cur.id, name:fd.get('name'), industry:fd.get('industry'), region:fd.get('region'), homepage:fd.get('homepage'), memo:fd.get('memo'), types});
+      const isNew = !st.co.cur.id; await coOpen(r.id, isNew ? 'contacts' : 'info'); toast(isNew ? '기업을 등록했습니다. 담당자를 넣어 주세요.' : '저장했습니다.'); renderMain(); }catch(e){ err(e.message); } return true; }
+  if(f.id === 'coContactForm'){
+    try{ await store.coContactSave({company_id:st.co.cur.id, id:st.co.cedit?.id || null, name:fd.get('name'), phone:fd.get('phone'), email:fd.get('email'), note:fd.get('note'), make_current:st.co.cedit ? null : !!fd.get('make_current')});
+      st.co.cedit = null; await coOpen(st.co.cur.id, 'contacts'); toast('담당자를 저장했습니다.'); renderMain(); }catch(e){ err(e.message); } return true; }
+  if(f.id === 'coEngForm'){
+    const o = Object.fromEntries([...fd.entries()].map(([k, v]) => [k, String(v)])); o.company_id = st.co.cur.id; o.id = st.co.gedit?.id || null;
+    try{ await store.coEngSave(o); st.co.gedit = null; await coOpen(st.co.cur.id, 'engs'); toast('사업별 참여를 저장했습니다.'); renderMain(); }catch(e){ err(e.message); } return true; }
+  return false;
+}
 
 // ===== 사업명 관리 (28번 SQL) =====
 async function bmView(){
@@ -3257,7 +3478,7 @@ async function dupView_old(){
   return `<div class="head"><div><h1>중복 확인</h1><p>STEP 3에서 통합 기능을 구현합니다. 현재 가상 데이터에 이름·생년월일이 같은 의심 쌍이 ${s.dups}건 있습니다.</p></div></div>
   <div class="panel"><p style="margin:0;color:var(--sub);font-size:13px;line-height:1.7">판단 기준: 휴대전화 일치(100점) → 이메일 일치(90점) → 이름+생년월일 일치(70점) → 이름만 일치(30점, 참고). 자동 통합은 하지 않고, 관리자가 확인한 뒤 남길 쪽을 고르면 참여·취업·상태 이력을 모두 옮기고 다른 쪽은 '통합됨'으로 보존합니다. 참여자 상세 화면의 기본 정보 탭 상단에서도 의심 대상을 확인할 수 있습니다.</p></div>`;
 }
-const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'집중 관리 대상 등록', blacklist_edit:'집중 관리 대상 사유 수정', blacklist_remove:'집중 관리 대상 해제', biz_rename:'사업명 변경·옮기기', biz_delete:'사업명 삭제', menu_labels:'메뉴 이름 변경', survey_field_links:'설문 문항 DB 연결', survey_field_links_apply:'지난 응답 DB 반영', biz_groups:'대시보드 사업 묶음 변경'};
+const ACTION = {login:'로그인', logout:'로그아웃', view_participant:'상세 조회', update_participant:'정보 수정', export_xlsx:'엑셀 다운로드', upload_stage:'업로드 검사', upload_commit:'업로드 확정', upload_revert:'업로드 되돌리기', merge:'중복 통합', dismiss_duplicate:'다른 사람 처리', backup_export:'전체 백업', password_change:'비밀번호 변경', create_participant:'참여자 등록', add_employment:'취업 등록', end_employment:'퇴사 처리', admin_register:'관리자 등록', admin_active:'관리자 사용 변경', restore_change:'이전 값 복구', delete_participant:'참여자 삭제', undelete_participant:'삭제 취소', purge_participant:'영구 삭제', add_enrollment:'사업 참여 추가', issue_link_codes:'연결 코드 발급', account_link:'계정 연결', account_unlink:'계정 연결 해제', link_reject:'연결 요청 반려', survey_cycle:'조사 회차 저장', aftercare_intent:'사후관리 희망 변경', mail_create:'메일 발송 시작', mail_test:'테스트 메일', mail_cancel:'메일 발송 중단', mail_retry:'메일 재발송', mail_settings:'발송 설정 변경', mail_optout_add:'수신 거부 추가', mail_optout_remove:'수신 거부 삭제', survey_save:'설문 저장', survey_copy:'설문 복사', survey_links:'설문 링크 만들기', survey_links_view:'설문 링크 조회', survey_link_revoke:'설문 링크 사용 중지', blacklist_add:'집중 관리 대상 등록', blacklist_edit:'집중 관리 대상 사유 수정', blacklist_remove:'집중 관리 대상 해제', biz_rename:'사업명 변경·옮기기', biz_delete:'사업명 삭제', company_create:'기업 등록', company_update:'기업 정보 수정', company_contact_add:'기업 담당자 추가', company_contact_edit:'기업 담당자 수정', company_contact_current:'기업 담당자 변경', company_eng_add:'기업 사업 참여 추가', company_eng_edit:'기업 사업 참여 수정', company_eng_delete:'기업 사업 참여 삭제', company_delete:'기업 삭제', company_import:'기업 엑셀 등록', menu_labels:'메뉴 이름 변경', survey_field_links:'설문 문항 DB 연결', survey_field_links_apply:'지난 응답 DB 반영', biz_groups:'대시보드 사업 묶음 변경'};
 async function logsView(){
   const l = await store.auditLog();
   return `<div class="head"><div><h1>작업 기록</h1><p>로그인, 상세 조회, 수정, 다운로드가 자동으로 남습니다. 기록은 수정하거나 지울 수 없습니다. 최고관리자만 볼 수 있습니다.</p></div></div>
@@ -4294,6 +4515,7 @@ async function handleSubmit(f){
   if(await handleFlForm(f)) return;
   if(await handleBgForm(f)) return;
   if(await handleBmForm(f, fd)) return;
+  if(await handleCoForm(f, fd)) return;
   if(await handleSurveyForm(f, fd)) return;
   if(await handleVtForm(f, fd)) return;
   if(f.id === 'loginForm'){
