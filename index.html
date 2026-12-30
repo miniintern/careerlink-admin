@@ -2064,7 +2064,7 @@ function svEditor(d, c){
         <span style="flex:1"></span>${moves}${canEdit && !(q.map === 'consent' || locked) ? `<button class="btn ghost sm" type="button" data-sq-del="${i}">빼기</button>` : ''}</div>
       <div class="f"><label>문항</label>${svRtField(q.title, `data-q="${i}" data-k="title"`, 'one', 300, !!dis)}</div>
       <div class="f"><label>${q.type === 'consent' ? '동의 안내 문구' : '설명 (선택)'}</label>${svRtField(q.help || '', `data-q="${i}" data-k="help"`, 'multi', 3000, !!dis, q.type === 'consent' ? 'min-height:120px' : '')}</div>
-      ${optBox}${brBox}${scaleBox}${condBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
+      ${optBox}${['short','long'].includes(q.type) ? `<div class="svrow"><label class="mchk">최소 <input class="input" style="width:72px;min-height:30px;padding:2px 6px" type="number" min="0" max="${q.type === 'short' ? 200 : 2000}" data-q="${i}" data-k="minlen" value="${q.minlen || ''}" ${dis}>자 이상 <small class="dim">(공백 제외 · 비우면 제한 없음)</small></label></div>` : ''}${brBox}${scaleBox}${condBox}${fixedNote ? `<p class="dim" style="font-size:12px;margin:0">${fixedNote}</p>` : ''}
       <div class="svrow">${q.type !== 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="required" ${q.required ? 'checked' : ''} ${dis}><span>필수</span></label>` : ''}
         ${['single','multi','short','long'].includes(q.type) ? `<label class="mchk" title="참여자에게 등록된 휴대전화·이메일을 일부 가려서(010-****-5678) 이 문항 안에 보여 줍니다"><input type="checkbox" data-q="${i}" data-k="show_me" ${q.show_me === true || (q.show_me !== false && !d.questions.some(x => x.show_me === true) && d.questions.some(c => c.type === 'contact' && c.show_if && c.show_if.q === q.id)) ? 'checked' : ''} ${dis}><span>등록된 연락처 함께 보여 주기</span></label>` : ''}
         ${q.type === 'consent' ? `<label class="mchk"><input type="checkbox" data-q="${i}" data-k="marketing" ${q.marketing ? 'checked' : ''} ${dis}><span>[선택] 마케팅 정보 수신 동의도 함께 묻기</span></label>` : ''}</div>
@@ -2090,7 +2090,8 @@ function svEditor(d, c){
     <div style="display:flex;flex-direction:column;gap:10px">${d.questions.map(qCard).join('')}</div>
     ${canEdit && !locked ? `<div class="svadd"><span class="dim" style="font-size:12.5px">추가</span><button class="btn ghost sm" type="button" data-sq-add="section" title="문항을 섹션으로 나누고, 답에 따라 다른 섹션으로 보낼 수 있어요">+ 섹션</button>${['single','multi','short','long','scale','date'].map(t => `<button class="btn ghost sm" type="button" data-sq-add="${t}">+ ${SV_TYPES[t]}</button>`).join('')}
       ${addable.length ? `<select class="select" data-sq-addmap style="min-height:32px;padding:3px 8px"><option value="">+ DB 반영 문항</option>${addable.map(m => `<option value="${m}">${SV_MAPS[m]}</option>`).join('')}</select>` : ''}
-      <button class="btn ghost sm" type="button" data-act="sq-import" title="지난 설문의 문항을 골라 이 설문에 복사해 넣어요">다른 설문에서 가져오기</button></div>` : ''}
+      <button class="btn ghost sm" type="button" data-act="sq-import" title="지난 설문의 문항을 골라 이 설문에 복사해 넣어요">다른 설문에서 가져오기</button>
+      <button class="btn ghost sm" type="button" data-act="sq-minlen-all" title="모든 긴 글 문항에 최소 글자 수를 한 번에 정해요">긴 글 최소 글자 수 일괄</button></div>` : ''}
   </div>
   <div class="panel" id="sv-paths" ${svPathsHtml(d.questions) ? '' : 'hidden'}>${svPathsHtml(d.questions)}</div>
   ${canEdit ? `<div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-size:13px;color:var(--sub)">저장한 뒤 [테스트]에서 테스트 링크로 직접 응답해 보고, [대상·링크]에서 참여자 링크를 만드세요.</span>
@@ -2374,7 +2375,7 @@ function svPayload(d, extra){
   const opens = d._opens !== undefined ? d._opens : kstDate(d.opens_at), closes = d._closes !== undefined ? d._closes : kstDate(d.closes_at);
   return {id:d.id || null, title:(d.title || '').trim(), description:d.description || '', kind:d.kind || 'custom',
     opens_at: opens ? `${opens}T00:00:00+09:00` : null, closes_at: closes ? `${closes}T23:59:59+09:00` : null, is_open:!!d.is_open,
-    questions:d.questions.map(q => { const o = {...q}; if(o.options) o.options = o.options.map(x => String(x).trim()).filter(Boolean); if(o.max === '' || o.max == null) delete o.max;
+    questions:d.questions.map(q => { const o = {...q}; if(o.options) o.options = o.options.map(x => String(x).trim()).filter(Boolean); if(o.max === '' || o.max == null) delete o.max; if(!['short','long'].includes(o.type) || !(+o.minlen > 0)) delete o.minlen; else o.minlen = Math.min(+o.minlen, o.type === 'short' ? 200 : 2000);
       if(o.show_if){ if(o.type === 'section' || o.type === 'consent') delete o.show_if; else { const r = d.questions.find(x => x.id === o.show_if.q); const ok = r ? svCondOpts(r) : []; o.show_if = {q:o.show_if.q, in:(o.show_if.in || []).filter(x => ok.includes(x))}; } }
       if(o.goto){ if(o.type !== 'single') delete o.goto; else { const ok = new Set([...(o.options || []), ...(o.other ? ['__other'] : [])]); o.goto = Object.fromEntries(Object.entries(o.goto).filter(([k, v]) => ok.has(k) && v && v !== 'next')); } }
       return o; }), ...(extra || {})};
@@ -2499,7 +2500,7 @@ document.addEventListener('input', ev => {
     else if(k === 'options') q.options = t.value.split('\n');
     else if(k === 'show_me'){ d.questions.forEach(x => delete x.show_me); if(t.checked) q.show_me = true; else d.questions.forEach(c => { if(c.type === 'contact' && c.show_if && c.show_if.q === q.id) q.show_me = false; }); return renderMain(); }
     else if(['required','other','marketing'].includes(k)) q[k] = t.checked;
-    else if(['max','min'].includes(k)) q[k] = t.value === '' ? '' : +t.value;
+    else if(['max','min','minlen'].includes(k)) q[k] = t.value === '' ? '' : +t.value;
     else q[k] = t.value;
     svRefreshPaths();
   }
@@ -2593,6 +2594,13 @@ function vtCfg(){ const vs = st.vt.vers || []; return (vs.find(v => v.status ===
 function vtName(k){ for(const v of st.vt.vers || []){ const x = (v.config.values || []).find(y => y.key === k); if(x) return x.name; } return k; }
 const vtNames = ks => (ks || []).map(vtName).join(', ');
 function vtBar(n, max, color){ return `<span style="display:inline-block;vertical-align:middle;height:10px;border-radius:99px;background:${color || 'var(--accent)'};width:${max ? Math.max(2, Math.round(n / max * 100)) : 0}%"></span>`; }
+
+// 긴 글 최소 글자 수 일괄 (31번 SQL)
+document.addEventListener('click', ev => { if(!ev.target.closest('[data-act="sq-minlen-all"]')) return;
+  const d = st.sv.draft; if(!d) return; const longs = d.questions.filter(q => q.type === 'long'); if(!longs.length) return toast('긴 글 문항이 없습니다.');
+  const v = prompt(`긴 글 문항 ${longs.length}개에 똑같이 적용할 최소 글자 수 (공백 제외, 0이면 제한 없음)`, String(longs[0].minlen || 30)); if(v == null) return;
+  const n = Math.max(0, Math.min(2000, parseInt(v, 10) || 0)); longs.forEach(q => { q.minlen = n || ''; });
+  renderMain(); toast(n ? `긴 글 문항 ${longs.length}개에 최소 ${n}자를 적용했어요. [저장]을 눌러야 반영됩니다.` : '긴 글 최소 글자 수를 없앴어요. [저장]을 눌러 주세요.'); });
 
 // 대상 조건: 뺄 사업 (29번 SQL) — 사업 전체일 때만
 function bizNotUI(t, bizs){
