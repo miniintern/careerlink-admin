@@ -2865,21 +2865,24 @@ async function bmView(){
   let rows; try{ rows = await store.bizList(); }catch{ return `<div class="head"><div><h1>${E(ML('bizmanage'))}</h1><p>Supabase에 28_biz_manage.sql을 먼저 실행해 주세요.</p></div></div>`; }
   st.bmRows = rows; const q = (st.bmq || '').trim(), canEdit = st.user.role !== 'viewer', owner = st.user.role === 'owner';
   const list = q ? rows.filter(x => x.biz.includes(q)) : rows;
-  return `<div class="head"><div><h1>${E(ML('bizmanage'))}</h1><p>예전 엑셀로 들어간 사업명이나 쓰지 않는 이름을 정리합니다. <b>이름 바꾸기·옮기기</b>는 편집 권한 관리자, <b>삭제</b>는 최고관리자만 할 수 있고 모두 작업 기록에 남습니다.</p></div></div>
+  const ed = st.bmEdit;   // 이름 바꾸는 중인 사업명
+  return `<div class="head"><div><h1>${E(ML('bizmanage'))}</h1><p>예전 엑셀로 들어간 사업명이나 쓰지 않는 이름을 정리합니다. <b>이름 바꾸기·합치기</b>는 편집 권한 관리자, <b>삭제</b>는 최고관리자만 할 수 있고 모두 작업 기록에 남습니다.</p></div></div>
   <div class="panel"><form class="toolbar" id="bmf" role="search"><input class="input search" name="q" value="${E(q)}" placeholder="사업명 검색"><button class="btn ghost sm" type="submit">검색</button></form>
     <div class="tablebar"><span class="count"><b>${fmtNum(list.length)}</b>개 사업명</span></div>
     ${list.length ? `<div class="tw"><table class="grid"><thead><tr><th>사업명</th><th>연도</th><th class="num">프로그램·기수</th><th class="num">참여자</th><th class="num">참여 기록</th><th></th></tr></thead><tbody>
-      ${list.map((x, i) => `<tr><td class="name">${E(x.biz)}</td><td>${(x.years || []).join(', ')}</td><td class="num">${fmtNum(x.progs)}개</td><td class="num">${fmtNum(x.people)}명</td><td class="num">${fmtNum(x.enrolls)}건</td>
-        <td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-bm-ren="${rows.indexOf(x)}" style="margin-right:6px">이름 바꾸기·옮기기</button>` : ''}${owner ? `<button class="btn ghost sm" type="button" data-bm-del="${rows.indexOf(x)}" style="color:var(--bad)">삭제</button>` : ''}</td></tr>`).join('')}
+      ${list.map((x, i) => `<tr>${ed === x.biz ? `<td colspan="6"><form id="bmInline" data-old="${E(x.biz)}" novalidate style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="input" name="nw" value="${E(x.biz)}" maxlength="100" aria-label="새 사업명" style="flex:1;min-width:260px" autocomplete="off">
+          <button class="btn sm" type="submit">저장</button><button class="btn ghost sm" type="button" data-act="bm-edit-cancel">취소</button>
+          <span class="dim" style="font-size:12px">참여자 DB(프로그램 ${fmtNum(x.progs)}개 · 참여 기록 ${fmtNum(x.enrolls)}건) · 기업 관리 · 메일 조건 · 대시보드 사업 묶음에 함께 반영돼요</span><div id="bm-err" style="flex-basis:100%"></div></form></td>` : `<td class="name">${E(x.biz)}</td><td>${(x.years || []).join(', ')}</td><td class="num">${fmtNum(x.progs)}개</td><td class="num">${fmtNum(x.people)}명</td><td class="num">${fmtNum(x.enrolls)}건</td>
+        <td style="text-align:right;white-space:nowrap">${canEdit ? `<button class="btn ghost sm" type="button" data-bm-ren="${rows.indexOf(x)}" style="margin-right:6px">이름 바꾸기</button>${rows.length > 1 ? `<button class="btn ghost sm" type="button" data-bm-move="${rows.indexOf(x)}" style="margin-right:6px">다른 사업과 합치기</button>` : ''}` : ''}${owner ? `<button class="btn ghost sm" type="button" data-bm-del="${rows.indexOf(x)}" style="color:var(--bad)">삭제</button>` : ''}</td>`}</tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">사업명이 없습니다.</div>'}</div>`;
 }
 function bmRenModal(x, forDelete){
   const others = (st.bmRows || []).filter(y => y.biz !== x.biz).map(y => y.biz);
-  modal(`<h3>${forDelete ? '다른 사업으로 옮긴 뒤 정리' : '이름 바꾸기 · 다른 사업으로 옮기기'}</h3><p><b>${E(x.biz)}</b> (프로그램 ${fmtNum(x.progs)}개 · 참여 기록 ${fmtNum(x.enrolls)}건)</p>
-    <form id="bmRenForm" data-old="${E(x.biz)}" novalidate><div class="f wide"><label for="bm-new">새 사업명 또는 옮길 사업명</label><input class="input" id="bm-new" name="nw" list="bm-list" maxlength="100" placeholder="예: 관악드림온 아카데미">
-      <datalist id="bm-list">${others.map(b => `<option value="${E(b)}">`).join('')}</datalist></div>
-    <p class="dim" style="font-size:12.5px;margin:6px 0 0">이미 있는 사업명을 적으면 그 사업으로 합쳐져요. 같은 연도에 같은 이름의 프로그램이 있으면 하나로 합치고, 같은 사람이 양쪽에 있으면 참여 기록 1건만 남깁니다. 참여자 정보·취업 정보는 그대로예요.</p>
-    <div id="bm-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn" type="submit">바꾸기</button></div></form>`);
+  modal(`<h3>${forDelete ? '다른 사업으로 옮긴 뒤 정리' : '다른 사업과 합치기'}</h3><p><b>${E(x.biz)}</b> (프로그램 ${fmtNum(x.progs)}개 · 참여 기록 ${fmtNum(x.enrolls)}건)을 아래 사업으로 옮겨 하나로 합칩니다. 이름만 바꾸려면 목록의 [이름 바꾸기]를 쓰세요.</p>
+    <form id="bmRenForm" data-old="${E(x.biz)}" novalidate><div class="f wide"><label for="bm-new">합칠 사업</label><select class="select" id="bm-new" name="nw"><option value="">사업을 고르세요</option>${others.map(b => `<option value="${E(b)}">${E(b)}</option>`).join('')}</select></div>
+    <p class="dim" style="font-size:12.5px;margin:6px 0 0">같은 연도에 같은 이름의 프로그램이 있으면 하나로 합치고, 같은 사람이 양쪽에 있으면 참여 기록 1건만 남깁니다. 참여자 정보·취업 정보는 그대로예요.</p>
+    <div id="bm-err"></div><div class="acts" style="margin-top:14px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn" type="submit">합치기</button></div></form>`);
 }
 function bmDelModal(x){
   if(!x.enrolls) return modal(`<h3>사업명 삭제</h3><p><b>${E(x.biz)}</b>에는 참여 기록이 없어요. 프로그램 ${fmtNum(x.progs)}개와 함께 지웁니다.</p>
@@ -2894,18 +2897,31 @@ function bmDelModal(x){
         <div class="f wide"><label for="bm-reason">삭제 사유 *</label><input class="input" id="bm-reason" name="reason" maxlength="300" placeholder="예: 예전 엑셀로 잘못 들어간 사업명"></div>
         <div id="bm-err"></div><div class="acts" style="margin-top:10px"><button class="btn ghost" type="button" data-act="modal-close">취소</button><button class="btn danger" type="submit">참여 기록까지 삭제</button></div></form></div>`);
 }
-document.addEventListener('click', ev => { const t = ev.target; let el;
-  if((el = t.closest('[data-bm-ren]'))) return bmRenModal(st.bmRows[+el.dataset.bmRen]);
+document.addEventListener('click', async ev => { const t = ev.target; let el;
+  if((el = t.closest('[data-bm-ren]'))){ st.bmEdit = st.bmRows[+el.dataset.bmRen].biz; await renderMain(); const i = $('#bmInline [name=nw]'); if(i){ i.focus(); i.select(); } return; }
+  if(t.closest('[data-act="bm-edit-cancel"]')){ st.bmEdit = null; return renderMain(); }
   if((el = t.closest('[data-bm-del]'))) return bmDelModal(st.bmRows[+el.dataset.bmDel]);
   if((el = t.closest('[data-bm-move]'))) return bmRenModal(st.bmRows[+el.dataset.bmMove], true);
 });
+// 이름을 바꾼 뒤: 화면 필터의 옛 이름도 새 이름으로, 함께 바뀐 곳 안내 (34번 SQL)
+function bmAfter(o, n, r, msg){
+  for(const f of [st.f, st.co && st.co.f]) if(f && f.biz === o) f.biz = n;
+  if(st.rateBiz === o) st.rateBiz = n;
+  const ex = [r.company_engs ? `기업 참여 기록 ${fmtNum(r.company_engs)}건` : '', r.mail_targets ? `메일 조건 ${fmtNum(r.mail_targets)}건` : '', r.biz_groups ? `대시보드 사업 묶음 ${fmtNum(r.biz_groups)}개` : ''].filter(Boolean);
+  toast(msg + (ex.length ? ` · ${ex.join(' · ')}도 함께 바꿨어요` : ''));
+  const um = r.groups_unmatched || [];
+  if(um.length) setTimeout(() => alert(`대시보드 '사업별 참여자 · 취업률'의 사업 묶음 [${um.join(', ')}]이(가) 이제 어떤 사업과도 맞지 않아요.\n통합 대시보드 → [사업 묶음 편집]에서 키워드를 새 사업명에 맞게 고쳐 주세요.`), 50);
+}
 async function handleBmForm(f, fd){
   if(f.id === 'bmf'){ st.bmq = String(fd.get('q') || '').trim(); renderMain(); return true; }
   const err = m => { $('#bm-err').innerHTML = `<div class="issues">${E(m)}</div>`; };
-  if(f.id === 'bmRenForm'){ const o = f.dataset.old, n = String(fd.get('nw') || '').trim(); if(!n) { err('사업명을 적어 주세요.'); return true; }
-    const exists = (st.bmRows || []).some(y => y.biz === n);
-    if(exists && !f.dataset.ok){ f.dataset.ok = '1'; err(`'${n}'은(는) 이미 있는 사업명이에요. [바꾸기]를 한 번 더 누르면 '${o}'의 참여 기록이 '${n}'(으)로 합쳐집니다.`); return true; }
-    try{ const r = await store.bizRename(o, n); closeModal(); toast(`'${o}' → '${n}' 완료${r.moved ? ` · 참여 기록 ${fmtNum(r.moved)}건 옮김` : ''}${r.dup_removed ? ` · 중복 ${fmtNum(r.dup_removed)}건 정리` : ''}`); renderMain(); }catch(e){ err(e.message); } return true; }
+  if(f.id === 'bmInline'){ const o = f.dataset.old, n = String(fd.get('nw') || '').replace(/\s+/g, ' ').trim();
+    if(!n){ err('새 사업명을 적어 주세요.'); return true; }
+    if(n === o){ st.bmEdit = null; renderMain(); return true; }
+    if((st.bmRows || []).some(y => y.biz === n)){ err(`'${n}'은(는) 이미 있는 사업명이에요. 두 사업을 하나로 합치려면 [다른 사업과 합치기]를 써 주세요.`); return true; }
+    try{ const r = await store.bizRename(o, n); st.bmEdit = null; bmAfter(o, n, r, `사업명을 '${o}' → '${n}'(으)로 바꿨습니다.`); renderMain(); }catch(e){ err(e.message); } return true; }
+  if(f.id === 'bmRenForm'){ const o = f.dataset.old, n = String(fd.get('nw') || '').trim(); if(!n) { err('합칠 사업을 골라 주세요.'); return true; }
+    try{ const r = await store.bizRename(o, n); closeModal(); bmAfter(o, n, r, `'${o}' → '${n}' 완료${r.moved ? ` · 참여 기록 ${fmtNum(r.moved)}건 옮김` : ''}${r.dup_removed ? ` · 중복 ${fmtNum(r.dup_removed)}건 정리` : ''}`); renderMain(); }catch(e){ err(e.message); } return true; }
   if(f.id === 'bmDelForm'){ const b = f.dataset.biz, withE = !!f.dataset.with, reason = String(fd.get('reason') || '').trim();
     if(withE && String(fd.get('confirm') || '').trim() !== b){ err('사업명을 똑같이 적어 주세요.'); return true; }
     if(!reason){ err('삭제 사유를 적어 주세요.'); return true; }
